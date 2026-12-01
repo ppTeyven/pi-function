@@ -85,6 +85,8 @@ function-menu.js  const EXT_VERSION = "3.0.1";
 
 ### Diagnose a missing proposal
 
+If a case times out before saving a result, resume its checkpoint with `--case-timeout-seconds 240`. This only changes how long the collector waits (default 120 seconds); it does not rerun recorded cases or change scoring.
+
 Run `npm run capture:release -- --diagnose --case <id> --out <new-local-file.json>` to investigate one case without replacing its accepted release capture. Cases without a valid proposal also record diagnostics during ordinary capture. This logs tool outcomes, unexpected legacy request ID use (not the ID itself), and the model's final visible text. It does not log raw prompts or reasoning. Diagnostic artifacts are deliberately rejected by `verify:release`; do not commit local capture files.
 
 ## npm credentials

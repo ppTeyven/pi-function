@@ -1,6 +1,6 @@
 # /function 分配系统 · 测试计划（v1）
 
-下文 G1–G8 为设计目标，不是本次实测指标。当前可长期重跑的验证只有 `npm test`（`tests/*.test.mjs`）；宿主集成、并发竞态等验收脚本按需临时编写，不存入仓库。
+下文 G1–G8 的阈值是发布目标，具体实测见各版本验收记录。`npm test` 覆盖回归矩阵，`npm run test:sdk` 可用本机 Pi SDK 重跑离线宿主集成，真实模型另用冻结集采集与评分。
 
 依据：`@clawhub_aiweline/qa`（分层验证 + 风险驱动 + 门禁/证据）与 `@org-b6kzcl68/testcase-generator`（等价类/边界值/判定表/场景法/状态转换 + 覆盖缺口审核）。
 
@@ -144,6 +144,12 @@ A22 首选 `course` 正确，但只选演示与写作能力，漏选编写培训
 **3.0.1 发布验收（2026-11-25，同模型及同一冻结集）**：完成 33/33；G3 **94.44%**，零推荐、漏选已装必需项、目录缺装、禁止项误选均为 0；G4 **33/33**。购物页首选 `commerce`，可运行聊天入口保留代码能力，此前的文档、课程、缺材料样例也保持正确。每条均通过真实宿主提案校验，未批准或执行任何项目任务。
 
 同一候选 `npm test` 473/473，正式提案最多 4 个插件和 3 个技能，G8 182 项/256 次均值 **0.497 ms**；离线打包 `pi-function@3.0.1` 46 项，未装入盲标题面、冻结答案或模型结果。`npm run verify:release -- --results <results.json>` 退出 0。正式记录保留在本机 `%TEMP%/pi-function-release-checkpoint-e2ca2a92/results.json`，SHA-256 `2ab27353d2d2d677f6e75fb8fec35fc925cba86b5596312e2bf688df72e9b30c`；测试代码 SHA-256 `e2ca2a92a177b9df08025db37add07dd5c660e27cba8da2fba3860b4db4f2621`，冻结集摘要不变。
+
+**3.1.0 发布验收（`openai/gpt-6.2-sol`，thinking `max`）**：同一份双 AI 盲标冻结集，33/33 经真实宿主校验的提案，测试确认框一律拒绝。断点只续跑未保存用例；独立采集的记录经模型、冻结集和代码哈希核对后合并，未重抽已记录结果。A07 延长的是采集器等待时间，不改判分或被测代码。
+
+- **G3：97.47% 通过**，零推荐、必需项漏选、目录缺装、禁止项误选均为 0。A05、A26 各多选一个非必要代码技能。**G4：33/33 通过**。
+- `npm test` 482/482（含固定场景契约和禁止项），`npm run test:sdk` 1/1。33 份提案最多 3 个插件、2 个技能；两轮隔离复放共 66 次，启停与技能清单一致，分页读证据前后 store/profile 校验值不变。G8 用 182 条合成目录预热后跑 256 次，均值 **0.421 ms**。
+- `npm run verify:release -- --results <results-complete.json>` 退出 0。记录：`%TEMP%/pi-function-release-3.1.0-d6d0ba8/results-complete.json`，SHA-256 `5ec1a17f1ea7c0377e84419b46736ecdbb27494e3bfd42e734e72e15161e49be`；`function-menu.js` SHA-256 `ea577f38b574ec58529dc7822789564770ade036cbf73486a079fe494c6c7027`；冻结集 SHA-256 `aabac8e7d71e60a81bb5afa150a1aa33dddb9fd94444003db344c52b433214d5`。样例、标注和记录不装进 npm 包。
 
 以下 `analyzeNeed` 结果均为迁移前历史基线，不能给新版发布验收放行。
 

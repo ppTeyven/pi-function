@@ -1,22 +1,14 @@
 # Changelog
 
-## Unreleased
-
-- Page model-visible project evidence and inventory inside `suggest_scenario`; incomplete or stale snapshots cannot authorize a project proposal.
-- After approval, start a separate, session-bound lookup for every capability gap. Use the current workspace's finders and fixed read-only catalog endpoints, never shell or installation. Distinguish queued work from actual results and keep approval receipts final.
-- Refused images no longer enter session history via the preview card; accepted images remain visible and reach the model once.
-
 ## 3.1.0
 
-### Images in project requests, and gaps that actually get searched
+### Images in project requests and read-only capability lookup
 
-- `/function "需求"` and `/function resume` now enter through the `input` event instead of a registered slash command, because Pi dispatches registered commands before it reads attachments and gives the handler only text. Screenshots and other images attached to the same message now reach the model turn beside the request text; both slash names stay in completion through prompt resources shipped with the package.
-- An image request never silently degrades to text-only analysis. A text-only model or `images.blockImages` reports why and restores the draft; the notice says a retry needs the images attached again.
-- Capability gaps the model reports are now searched automatically after you approve the assembly, instead of ending as one printed line. The host sends the gap brief to the local find-skill, allows that single skill once past project-stage skill scoping, and leaves the approved loadout untouched; installation still needs its own confirmation. No gaps, a declined proposal, or no find-skill installed means no search, stated explicitly.
-- The visible project-evidence card now quotes the submitted request (whitespace folded, long text truncated) and renders the attached images, instead of only saying the text is hidden; image-only requests say the request is in the attachment. Images ride in that card and are no longer repeated in the hidden trigger message, so the model still receives exactly one copy.
-- `gaps` are asked to name concrete missing capabilities the delivery needs, not existing items, missing materials, or missing authority.
-- The npm package ships `resources/`; the docs describe the attachment entry, the automatic search, and the new install note.
-- Tests: 479 pass, including the attached-image request path, text-only rejection, and the one-shot find-skill allowance.
+- Attach screenshots to the same message as `/function "need"`, or send `/function` with only an image. The evidence card displays the request preview and accepted attachments; the model receives each attachment once. Refused images do not enter session history or trigger text-only analysis.
+- `suggest_scenario` pages project evidence and the workspace's capability catalog inside the same tool. An incomplete or stale snapshot cannot authorize a project proposal.
+- After you approve a loadout, a separate read-only run looks up all reported capability gaps using the workspace's available finders. The receipt distinguishes candidates, no results, failures, and gaps not queried. Search never installs anything or changes the approved loadout.
+- The applied receipt confirms that approval is complete and distinguishes a scheduled search from actual results.
+- Both slash names remain discoverable through the prompt resources shipped with the package.
 
 ## 3.0.1
 

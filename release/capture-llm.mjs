@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import functionMenu from "../function-menu.js";
 
-const { values } = parseArgs({ options: { out: { type: "string" }, sdk: { type: "string" }, case: { type: "string" }, limit: { type: "string" }, resume: { type: "boolean" }, diagnose: { type: "boolean" } } });
+const { values } = parseArgs({ options: { out: { type: "string" }, sdk: { type: "string" }, case: { type: "string" }, limit: { type: "string" }, "case-timeout-seconds": { type: "string" }, resume: { type: "boolean" }, diagnose: { type: "boolean" } } });
 const here = name => new URL(name, import.meta.url);
 const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
 const sha256 = value => createHash("sha256").update(value).digest("hex");
@@ -60,6 +60,8 @@ async function capture() {
   assert.equal(fs.existsSync(values.out), Boolean(values.resume), values.resume ? "No checkpoint to resume." : "Output exists; use --resume or choose a new path.");
   const limit = values.limit === undefined ? 33 : Number(values.limit);
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 33, "--limit must be between 1 and 33.");
+  const timeout = Number(values["case-timeout-seconds"] ?? 120);
+  assert.ok(Number.isInteger(timeout) && timeout >= 30 && timeout <= 600, "--case-timeout-seconds must be between 30 and 600.");
   assert.ok(!Object.keys(process.env).some(key => /^(http|https|all)_proxy$/i.test(key)), "Proxy environment detected; no request sent.");
   const bytes = fs.readFileSync(here("g3-g4-v1.json"));
   const datasetSha = sha256(bytes);
@@ -125,17 +127,18 @@ async function capture() {
       await resourceLoader.reload();
       const sessionManager = SessionManager.inMemory(workspace);
       const { session } = await createAgentSession({ cwd: workspace, agentDir, model, modelRuntime, thinkingLevel: defaultThinkingLevel, settingsManager, resourceLoader, sessionManager });
-      let timer, unsubscribe, extensionError = false, confirmations = 0;
+      let timer, unsubscribe, extensionError = false, confirmations = 0, turns = 0;
       try {
         await session.bindExtensions({ mode: "interactive", onError: () => { extensionError = true; }, uiContext: { notify: () => {}, confirm: async () => { confirmations++; return false; } } });
         const before = session.getActiveToolNames();
         const done = new Promise((resolve, reject) => {
-          unsubscribe = session.subscribe(event => { if (event.type === "agent_settled") resolve(); });
-          timer = setTimeout(() => reject(new Error(`${id}: model did not settle in 120 seconds`)), 120000);
+          unsubscribe = session.subscribe(event => {
+            if (event.type === "turn_end") turns++;
+            if (event.type === "agent_settled") resolve();
+          });
+          timer = setTimeout(() => reject(new Error(`${id}: model did not settle in ${timeout} seconds (${turns} completed turns; no result saved)`)), timeout * 1000);
         });
-        await session.prompt(`/function “${text}”`);
-        assert.ok(!extensionError, `${id}: extension failed to start the model turn.`);
-        await done;
+        await Promise.all([done, session.prompt(`/function “${text}”`)]);
         assert.ok(!extensionError, `${id}: extension failed during the model turn.`);
         assert.deepEqual(session.getActiveToolNames(), before);
         const entries = sessionManager.getBranch();
