@@ -15,7 +15,7 @@ function env() {
   const tools = [...coreTools(), ...pkgTools("pi-lens", ["lens_diagnostics"])];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  return { state, pi, tools, run: (args, opts) => state.commands.get("function").handler(args, makeCtx(state, opts)) };
+  return { state, pi, tools, run: (args, opts) => state.runFunction(args, makeCtx(state, opts)) };
 }
 const readStore = () => JSON.parse(fs.readFileSync(process.env.PI_FUNCTION_STORE, "utf8"));
 
@@ -89,6 +89,6 @@ test("路由：/function <a>+<b> 组合装配", async () => {
 
 test("路由：别名 /pi-function 能调用相同的状态功能", async () => {
   const { state } = env();
-  await state.commands.get("pi-function").handler("status", makeCtx(state));
+  await state.submit("/pi-function status", makeCtx(state));
   assert.match(noticeText(state), /当前组合：未装配/);
 });

@@ -20,7 +20,7 @@ function env({ active } = {}) {
   const tools = [...coreTools(), ...OWN, ...pkgTools("pi-lens", ["lens_diagnostics"])];
   const { pi, state } = makePi({ tools, active: active || tools.map((t) => t.name) });
   m.default(pi);
-  const run = (args, opts) => state.commands.get("function").handler(args, makeCtx(state, { ...opts, sessionId: "own-tools" }));
+  const run = (args, opts) => state.runFunction(args, makeCtx(state, { ...opts, sessionId: "own-tools" }));
   return { pi, state, tools, run };
 }
 

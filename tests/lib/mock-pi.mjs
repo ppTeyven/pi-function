@@ -82,6 +82,23 @@ export function makePi({ tools = [], commands = [], active = null, settings = {}
     commands: new Map(),
     tools,
     commandList: commands,
+    async submit(text, ctx, { images, source = "interactive" } = {}) {
+      // Pi dispatches registered commands before input and does not pass images to them.
+      const command = /^\/([^ ]+)(?: (.*))?$/s.exec(text);
+      const registered = state.commands.get(command?.[1]);
+      if (registered) {
+        await registered.handler(command[2] ?? "", ctx);
+        return;
+      }
+      for (const handler of state.handlers.input || []) {
+        const result = await handler({ type: "input", text, images, source }, ctx);
+        if (result?.action === "handled") return;
+      }
+      throw new Error(`Unhandled input: ${text}`);
+    },
+    runFunction(args, ctx, opts) {
+      return state.submit(args ? `/function ${args}` : "/function", ctx, opts);
+    },
   };
   const pi = {
     registerTool(t) { state.registeredTools.push(t); },

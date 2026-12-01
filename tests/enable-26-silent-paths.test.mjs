@@ -77,24 +77,25 @@ test("守卫：枚举结果锐减时保持原目录文件逐字节不变", async
   fs.writeFileSync(process.env.PI_FUNCTION_STORE, saved);
   const { state, pi } = makePi({ tools: coreTools() });
   m.default(pi);
-  await state.commands.get("function").handler("scan", makeCtx(state));
+  await state.runFunction("scan", makeCtx(state));
   assert.equal(fs.readFileSync(process.env.PI_FUNCTION_STORE, "utf8"), saved);
 });
 
 test("守卫：小目录的完整枚举仍能更新已知插件", async () => {
   const { state, tools } = envWithStore(null);
   const ctx = { ...makeCtx(state), cwd: process.env.PI_CODING_AGENT_DIR };
-  const run = () => state.commands.get("function").handler("scan", ctx);
+  const run = () => state.runFunction("scan", ctx);
   await run();
   tools.push(...pkgTools("pi-lens", ["new_check"]));
   await run();
   assert.ok(m.loadStore().known["npm:pi-lens"].tools.includes("new_check"));
 });
 
-test("守卫：knownCount 为 0 时不触发（首次扫描）", () => {
+test("守卫：knownCount 为 0 时不触发（首次扫描）", async () => {
   const { state } = envWithStore(null);
   fs.writeFileSync(process.env.PI_FUNCTION_STORE, JSON.stringify({ version: 1, known: {}, overrides: {} }));
-  assert.doesNotThrow(() => state.commands.get("function").handler("scan", makeCtx(state)));
+  await state.runFunction("scan", makeCtx(state));
+  assert.match(state.notices.at(-1)?.text ?? "", /扫描完成/);
 });
 
 test("守卫：扫描后登记临时目录里的 local 扩展", () => {

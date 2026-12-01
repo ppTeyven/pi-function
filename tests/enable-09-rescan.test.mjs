@@ -86,7 +86,7 @@ function env() {
   const tools = [...coreTools(), ...pkgTools("pi-lens", ["lens_diagnostics"])];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  return { state, pi, tools, run: (args, opts) => state.commands.get("function").handler(args, makeCtx(state, opts)) };
+  return { state, pi, tools, run: (args, opts) => state.runFunction(args, makeCtx(state, opts)) };
 }
 
 const readStore = () => JSON.parse(fs.readFileSync(process.env.PI_FUNCTION_STORE, "utf8"));

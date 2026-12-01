@@ -161,7 +161,7 @@ function env() {
   const tools = [...coreTools(), ...modelAssemblyTools(), ...pkgTools("pi-lens", ["lens_diagnostics"])];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  return { state, run: (args, opts) => state.commands.get("function").handler(args, makeCtx(state, { ...opts, sessionId: "edge-inputs" })) };
+  return { state, run: (args, opts) => state.runFunction(args, makeCtx(state, { ...opts, sessionId: "edge-inputs" })) };
 }
 
 test("边界：/function 传空参数不崩（走子功能菜单，无 UI 则退出）", async () => {

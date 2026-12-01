@@ -11,7 +11,7 @@ function env() {
   const { pi, state } = makePi({ tools });
   m.default(pi);
   const hook = (name) => state.handlers[name][0];
-  const run = (args, opts) => state.commands.get("function").handler(args, makeCtx(state, opts));
+  const run = (args, opts) => state.runFunction(args, makeCtx(state, opts));
   return { state, hook, run };
 }
 

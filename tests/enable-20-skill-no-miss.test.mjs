@@ -46,7 +46,7 @@ async function assembledWith(hydration) {
     commands: [{ name: "lens-toggle", source: "extension", sourceInfo: { path: "/x/node_modules/pi-lens/a.js", source: "npm:pi-lens" } }],
   });
   m.default(pi);
-  await state.commands.get("function").handler("scenario plugin", makeCtx(state, { confirms: [true] }));
+  await state.runFunction("scenario plugin", makeCtx(state, { confirms: [true] }));
   return state;
 }
 
@@ -81,8 +81,8 @@ test("status：列出当前技能", async () => {
   const tools = [...coreTools(), ...pkgTools("pi-lens", ["lens_diagnostics"])];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  await state.commands.get("function").handler("scenario plugin", makeCtx(state, { confirms: [true] }));
-  await state.commands.get("function").handler("status", makeCtx(state));
+  await state.runFunction("scenario plugin", makeCtx(state, { confirms: [true] }));
+  await state.runFunction("status", makeCtx(state));
   assert.match(noticeText(state), /当前技能：/);
 });
 

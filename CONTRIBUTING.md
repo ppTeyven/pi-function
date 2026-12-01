@@ -9,12 +9,11 @@ Pick **one** mode:
 
 | Mode | Setup | Apply changes |
 |---|---|---|
-| Local file (recommended while developing) | copy or symlink `function-menu.js` into `~/.pi/agent/extensions/` | `/reload` |
+| Local file (recommended while developing) | copy or symlink `function-menu.js` into `~/.pi/agent/extensions/`; copy `resources/` alongside it for slash-menu completion | `/reload` |
 | Package install | `pi install ./path/to/pi-function` | `pi update --extensions` |
 
-**Do not do both at once.** Two copies register `/function` twice and the behaviour
-becomes unpredictable — the second registration wins and the other copy still
-reacts to the same events.
+**Do not do both at once.** Two copies can conflict on tool registrations and
+both react to session events.
 
 ## Tests
 

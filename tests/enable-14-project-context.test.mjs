@@ -9,18 +9,18 @@ import { EXT, isolate, makePi, makeCtx, coreTools, pkgTools, skillInfo, modelAss
 isolate();
 const m = await import(EXT);
 
-function fixture(t, { model = { id: "fixture" }, enabled = true } = {}) {
+function fixture(t, { model = { id: "fixture", input: ["text", "image"] }, enabled = true, settings } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fn-project-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   fs.writeFileSync(path.join(cwd, "HANDOFF.md"), "# 交接\n- [x] 已跑过初版转换和 LSP 调试\n- [ ] 把多音字说明写完\n## 阻塞\n- 样例还需要确认\n");
   const tools = [...coreTools(), ...modelAssemblyTools(), ...pkgTools("pi-lens", ["lens_diagnostics"]), ...pkgTools("manual-kit", ["manual_render", "manual_upload"])];
   const active = [...coreTools().map(t => t.name), ...(enabled ? modelAssemblyTools().map(t => t.name) : []), "lens_diagnostics", "manual_upload"];
   const commands = ["pi-lens-lsp-navigation", "guide-writing"].map(name => ({ name: `skill:${name}`, source: "skill", sourceInfo: skillInfo(name), description: `${name} doc` }));
-  const { pi, state } = makePi({ tools, active, commands });
+  const { pi, state } = makePi({ tools, active, commands, settings });
   m.default(pi);
   const entries = [{ type: "compaction", summary: "上次停在初版测试" }];
   const ctx = (opts = {}) => ({ ...makeCtx(state, opts), model, cwd, sessionManager: { getSessionId: () => "same", getBranch: () => entries } });
-  const run = (cmd, context = ctx()) => state.commands.get("function").handler(cmd, context);
+  const run = (cmd, context = ctx()) => state.runFunction(cmd, context);
   const tool = (name, input, context = ctx(), signal) => state.registeredTools.find(t => t.name === name).execute("fixture", input, signal, undefined, context);
   return { cwd, tools, commands, active, state, ctx, run, tool, entries };
 }
@@ -71,6 +71,52 @@ test("resume 与需求读取同一份证据，并不预判进度、工作流或�
   assert.equal(env.state.selectCalls.length, 0, "不先用本地工作流选择覆盖模型判断");
   assert.equal(env.state.setCalls.length, 0);
   assert.deepEqual(persisted(), before);
+});
+
+const attachedImage = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIioAAAAASUVORK5CYII=" };
+
+test("/function 的 RPC 图文请求进入已绑定的模型回合，取消不改变组合", async (t) => {
+  const env = fixture(t);
+  const context = env.ctx();
+  const draft = '/function “按截图整理操作说明”';
+  await env.state.submit(draft, context, { images: [attachedImage], source: "rpc" });
+  const message = env.state.modelTurns.at(-1);
+  assert.match(message?.content?.[0]?.text ?? "", /需求：按截图整理操作说明/);
+  assert.deepEqual(message.content.filter(part => part.type === "image"), [attachedImage]);
+  assert.match(env.state.messages.find(x => x.customType === "function-project").content, /本轮附有 1 张需求图片/);
+  await startTurn(env, message, context);
+  const catalog = await env.tool("suggest_scenario", {}, context);
+  assert.ok(catalog.details.project, "图文入口沿用项目证据绑定");
+  assert.ok(!JSON.stringify(catalog).includes(attachedImage.data), "不把图片复制进能力目录");
+  assert.equal((await env.tool("assemble_scenario", docsPlan(), context)).details.cancelled, true);
+  assert.equal(env.state.editorText, draft);
+  assert.match(env.state.notices.at(-1).text, /重新附图/);
+  assert.deepEqual(env.state.active, env.active);
+  assert.deepEqual(env.state.entries, []);
+});
+
+test("/function 附图但无文字仍进入需求分析，不打开菜单", async (t) => {
+  const env = fixture(t);
+  await env.state.submit("/function", env.ctx(), { images: [attachedImage] });
+  const message = env.state.modelTurns.at(-1);
+  assert.match(message?.content?.[0]?.text ?? "", /需求在随附图片中/);
+  assert.deepEqual(message.content.filter(part => part.type === "image"), [attachedImage]);
+  assert.equal(env.state.selectCalls.length, 0);
+});
+
+test("不支持或禁止图片输入时提示原因，不降级为纯文本分析", async (t) => {
+  for (const [config, reason] of [
+    [{ model: { id: "text-only", input: ["text"] } }, /不支持图片输入/],
+    [{ settings: { images: { blockImages: true } } }, /禁止向模型发送图片/],
+  ]) {
+    const env = fixture(t, config);
+    const draft = '/function "按截图补充说明"';
+    await env.state.submit(draft, env.ctx(), { images: [attachedImage] });
+    assert.match(env.state.notices.at(-1).text, reason);
+    assert.equal(env.state.editorText, draft);
+    assert.equal(env.state.modelTurns.length, 0);
+    assert.equal(env.state.setCalls.length, 0);
+  }
 });
 
 test("缺模型、工具或 UI 时只展示证据；不猜测、不自动补开", async (t) => {

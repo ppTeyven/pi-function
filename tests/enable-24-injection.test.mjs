@@ -14,7 +14,7 @@ function env() {
   ] });
   m.default(pi);
   const ctx = makeCtx(state, { confirms: [true] });
-  const run = (args) => state.commands.get("function").handler(args, ctx);
+  const run = (args) => state.runFunction(args, ctx);
   const prompt = async () => (await state.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, ctx))?.systemPrompt ?? "BASE";
   return { pi, state, ctx, run, prompt };
 }

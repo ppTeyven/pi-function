@@ -49,7 +49,7 @@ function offEnv(settings = {}) {
   ];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name), settings });
   m.default(pi);
-  return { pi, state, tools, run: (a, o) => state.commands.get("function").handler(a, makeCtx(state, o || {})) };
+  return { pi, state, tools, run: (a, o) => state.runFunction(a, makeCtx(state, o || {})) };
 }
 
 test("off：插件与本地扩展工具都被关掉", async () => {

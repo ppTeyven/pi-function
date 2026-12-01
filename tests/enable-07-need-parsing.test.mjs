@@ -18,7 +18,7 @@ function env() {
   const tools = [...coreTools(), ...modelAssemblyTools(), ...pkgTools("pi-lens", ["lens_diagnostics"])];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  return { state, pi, run: (args, opts) => state.commands.get("function").handler(args, makeCtx(state, { ...opts, sessionId: "need-parsing" })) };
+  return { state, pi, run: (args, opts) => state.runFunction(args, makeCtx(state, { ...opts, sessionId: "need-parsing" })) };
 }
 
 const NEED = "把拼音转换器的多音字处理改一下";

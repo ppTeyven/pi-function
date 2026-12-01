@@ -159,7 +159,7 @@ test("幂等：/function off 连续两次不报错", async () => {
   const tools = [...coreTools()];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  const run = (a) => state.commands.get("function").handler(a, makeCtx(state, {}));
+  const run = (a) => state.runFunction(a, makeCtx(state, {}));
   await run("off");
   await run("off");
   assert.ok(state.entries.length >= 2);
@@ -204,7 +204,7 @@ test("恢复：/function off 会清空 store.active", async () => {
   const tools = [...coreTools()];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  const run = (a, o) => state.commands.get("function").handler(a, makeCtx(state, o || {}));
+  const run = (a, o) => state.runFunction(a, makeCtx(state, o || {}));
   await run("plugin", { confirms: [true] });
   await run("off");
   assert.equal(readStore().active, null);
@@ -264,7 +264,7 @@ test("assign：不存在的条目被拒绝，不写幽灵数据", async () => {
   const tools = [...coreTools()];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  await state.commands.get("function").handler("assign npm:definitely-not-a-package plugin", makeCtx(state));
+  await state.runFunction("assign npm:definitely-not-a-package plugin", makeCtx(state));
   assert.equal(state.notices.some((n) => /没有找到/.test(n.text)), true, "应拒绝并提示");
 });
 
@@ -272,7 +272,7 @@ test("assign：存在的条目仍能归类", async () => {
   const tools = [...coreTools(), ...pkgTools("pi-lens", ["a"])];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  await state.commands.get("function").handler("assign npm:pi-lens plugin", makeCtx(state));
+  await state.runFunction("assign npm:pi-lens plugin", makeCtx(state));
   assert.ok(state.notices.some((n) => /已把 npm:pi-lens 指定到 plugin/.test(n.text)));
 });
 
@@ -303,7 +303,7 @@ function offEnv(settings = {}) {
   ];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name), settings });
   m.default(pi);
-  return { state, tools, run: (a, o) => state.commands.get("function").handler(a, makeCtx(state, o || {})) };
+  return { state, tools, run: (a, o) => state.runFunction(a, makeCtx(state, o || {})) };
 }
 
 test("off：只保留内置工具，插件与本地扩展工具全部关掉", async () => {

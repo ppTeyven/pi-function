@@ -18,7 +18,7 @@ function env({ bashSource = "npm:@agegr/pi-web", settings = {} } = {}) {
   ];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name), settings });
   m.default(pi);
-  return { pi, state, tools, run: (a, o) => state.commands.get("function").handler(a, makeCtx(state, o || {})) };
+  return { pi, state, tools, run: (a, o) => state.runFunction(a, makeCtx(state, o || {})) };
 }
 
 test("off：bash 不是 builtin: 注册时也必须保留（回归：曾在 pi-web 下丢 bash）", async () => {
@@ -38,6 +38,6 @@ test("off：getAllTools 里没有的工具不会被凭空加进来", async () =>
   const tools = coreTools().filter((t) => t.name !== "bash"); // 模拟 pi 真没注册 bash
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  await state.commands.get("function").handler("off", makeCtx(state));
+  await state.runFunction("off", makeCtx(state));
   assert.ok(!state.active.includes("bash"));
 });

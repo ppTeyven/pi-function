@@ -11,7 +11,7 @@ function env() {
     ...pkgTools("@plannotator/pi-extension", ["plannotator_submit_plan"]), tool("web_search", builtinInfo("web_search"))];
   const { pi, state } = makePi({ tools });
   m.default(pi);
-  const run = (args, opts) => state.commands.get("function").handler(args, makeCtx(state, opts));
+  const run = (args, opts) => state.runFunction(args, makeCtx(state, opts));
   return { state, run };
 }
 

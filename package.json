@@ -1,6 +1,6 @@
 {
   "name": "pi-function",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Let the model reason from project evidence and propose which plugins, skills, and tools to use. Pi-function validates and applies only the changes you confirm.",
   "type": "module",
   "license": "MIT",
@@ -33,6 +33,7 @@
   },
   "files": [
     "function-menu.js",
+    "resources",
     "tests",
     "scripts",
     "assets",

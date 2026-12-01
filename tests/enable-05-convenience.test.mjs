@@ -21,8 +21,7 @@ function env({ activeCore = true, model = false } = {}) {
   const active = activeCore ? tools.map((t) => t.name) : [...coreTools().map((t) => t.name)];
   const { pi, state } = makePi({ tools, active });
   m.default(pi);
-  const cmd = state.commands.get("function");
-  return { state, run: (args, opts) => cmd.handler(args, makeCtx(state, model ? { ...opts, sessionId: "convenience" } : opts)) };
+  return { state, run: (args, opts) => state.runFunction(args, makeCtx(state, model ? { ...opts, sessionId: "convenience" } : opts)) };
 }
 
 const storeOnDisk = () => JSON.parse(fs.readFileSync(process.env.PI_FUNCTION_STORE, "utf8"));

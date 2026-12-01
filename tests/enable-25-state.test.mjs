@@ -17,7 +17,7 @@ test("stats：先报告真实非零计数，只在显式 reset 时清掉所有�
   fs.writeFileSync(process.env.PI_FUNCTION_STORE, JSON.stringify({ version: 1, known: {}, ...stats }));
   const { pi, state } = makePi({ tools: [...coreTools(), ...pkgTools("pi-lens", ["lens_diagnostics"])] });
   m.default(pi);
-  const run = (args, opts) => state.commands.get("function").handler(args, makeCtx(state, opts));
+  const run = (args, opts) => state.runFunction(args, makeCtx(state, opts));
   await run("stats");
   assert.match(state.messages.find(x => x.customType === "function-stats")?.content || "", /pi-lens.*[23]/);
   const scanned = m.loadStore();

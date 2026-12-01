@@ -228,8 +228,7 @@ function env() {
   ];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  const cmd = state.commands.get("function");
-  return { state, pi, run: (args, opts) => cmd.handler(args, makeCtx(state, opts)) };
+  return { state, pi, run: (args, opts) => state.runFunction(args, makeCtx(state, opts)) };
 }
 
 test("拒绝新的装配提案：保留已启用的工作流、工具、会话记录，不发找技能请求", async () => {

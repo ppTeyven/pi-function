@@ -71,11 +71,11 @@ Local development:
 pi install ./path/to/pi-function
 ```
 
-Or drop `function-menu.js` into `~/.pi/agent/extensions/`. Pi loads it at startup.
+Or drop `function-menu.js` into `~/.pi/agent/extensions/`. Pi loads it at startup. Copy the adjacent `resources/` directory as well to keep slash-menu completion.
 
 If you install it while a session is already running, run `/reload` or restart. Until then `/function ...` is a normal prompt and cannot be intercepted.
 
-Requires Node 20+ and a Pi version supporting `pi.registerCommand`, `pi.setActiveTools`, and skills in `pi.getCommands()`.
+Requires Node 20+ and a Pi version supporting the `input` event, `pi.setActiveTools`, and skills in `pi.getCommands()`.
 
 ## Usage guide
 
@@ -97,7 +97,7 @@ If you only want an execution style, run `/function workflow`; it asks for a wor
 | `/function` | Opens a sub-function picker first (assemble / project-resume / workflow-only / profile / scan / status / stats / restore / assign); assemble asks for a workflow and an application scenario, then shows a confirmation |
 | `/function resume` | Reads project docs (HANDOFF / ROADMAP / decisions), Git state, and the recent session; reports the whole-project stage, open tasks, blockers, next steps, and a recommended assembly; nothing is enabled until you approve |
 | `/function workflow` | Asks only for a workflow, enables its bundle, and does not bind a task scenario |
-| `/function <need>` | Runs the same project-progress analysis as `resume`, adds the current request, and proposes tools; assembles only after approval |
+| `/function <need>` | Runs the same project-progress analysis as `resume`, adds the request and any images attached to the same message, and proposes tools; assembles only after approval |
 | `/function profile` | Shows the generated capability profile: roles, scores, unassigned items, and profile path |
 | `/function scan` | Re-scans installed packages, local extensions, and skills, then rebuilds the profile |
 | `/function status` | Shows the active workflow × scenario (or workflow-only mode) and enabled plugin tools |
@@ -308,13 +308,16 @@ Project discovery starts at the **Pi session workspace**, not the pi-web install
 
 ## Dynamic needs
 
-`/function "build a product site and write a launch article"` differs from `resume` only by adding the current request to the evidence.
+`/function "build a product site and write a launch article"` differs from `resume` only by adding the current request and any attached images to the evidence.
+
+In Pi Web, type `/function "redesign this screen to match the screenshot"`, paste or upload the screenshot as an attachment to **the same message**, and send it. You can also submit bare `/function` with an image. Image requests need a model that supports image input; they are not silently downgraded to text-only analysis. A terminal that pastes only a local file path is not sending an attachment.
 
 1. Show a local evidence preview, then the model calls `suggest_scenario` to read project evidence and the host's actual inventory. The catalog does not rank or recommend scenes.
 2. The model interprets the facts, selects scene(s), workflow(s), and the complete list of plugins, skills and optional tools. It can ask a question instead of proposing a loadout if the answer would materially change it.
 3. The host binds evidence and proposals to the current session, workspace and model turn, without a model-supplied request ID. `assemble_scenario` validates the resources, shows the enable/keep/disable list and waits for confirmation. Approval applies that exact list without executing the project task. Declining leaves tools unchanged and restores the request to the editor.
+4. Capability gaps the model reports (concrete capabilities the workspace lacks and this delivery needs) are searched automatically after you approve the assembly, using the local find-skill: it only returns candidates, installation is still confirmed separately, and that search is not written into the approved loadout. With no find-skill installed, a declined proposal, or no gaps, nothing is searched and the result says so.
 
-Both commands show facts only when the model, tool entry points, or interactive confirmation is unavailable. There is no local matching fallback. In interactive analysis, a hosted Pi model can see the submitted need and bounded excerpts of the project evidence.
+Both commands show facts only when the model, tool entry points, or interactive confirmation is unavailable. There is no local matching fallback. To resubmit after declining a proposal, reattach the images. A hosted Pi model receives the request text, attached images, and bounded excerpts of the project evidence.
 
 ### When you have no capability for the need
 

@@ -62,7 +62,7 @@ test("项目报告从 package.json 提取技术栈和脚本名", async (t) => {
   const cwd = makeProject(t, { "package.json": JSON.stringify({ name: "fixture", scripts: { test: "node --test", build: "node build.js" } }) });
   const { pi, state } = makePi({ tools: coreTools() });
   m.default(pi);
-  await state.commands.get("function").handler("resume", { ...makeCtx(state, { hasUI: false }), cwd });
+  await state.runFunction("resume", { ...makeCtx(state, { hasUI: false }), cwd });
   const report = state.messages.find(x => x.customType === "function-project")?.content || "";
   assert.match(report, /技术 \/ 脚本：Node \(fixture\)/);
   assert.match(report, /scripts:.*test.*build/);
