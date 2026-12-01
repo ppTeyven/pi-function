@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Page model-visible project evidence and inventory inside `suggest_scenario`; incomplete or stale snapshots cannot authorize a project proposal.
+- After approval, start a separate, session-bound lookup for every capability gap. Use the current workspace's finders and fixed read-only catalog endpoints, never shell or installation. Distinguish queued work from actual results and keep approval receipts final.
+- Refused images no longer enter session history via the preview card; accepted images remain visible and reach the model once.
+
 ## 3.1.0
 
 ### Images in project requests, and gaps that actually get searched

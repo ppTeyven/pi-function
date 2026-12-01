@@ -18,13 +18,15 @@ both react to session events.
 ## Tests
 
 ```bash
-npm test          # ~654 tests, a few seconds
+npm test          # unit tests and mock-host behavior
+npm run test:sdk  # bounded, offline integration using the real local Pi SDK
 ```
 
 Layout:
 
 - `tests/enable-*.test.mjs` — behaviour tests driven by a mock `pi` (`tests/lib/mock-pi.mjs`)
 - `tests/banner.test.mjs` — asset geometry
+- `tests/sdk/project-flow.test.mjs` — real SDK settlement, catalog pages, approval, finder read/blocked writes, registry outcomes and image history; only model/HTTPS responses are fixtures. Set `PI_FUNCTION_TEST_SDK` to an installed SDK `dist/index.js` if it isn't locally resolvable or bundled with Windows pi-web. This test never downloads an SDK or uses your credentials.
 
 The mock is deliberate. A tool's `sourceInfo` differs between built-in tools
 (`builtin:<name>`), npm packages (`npm:<pkg>` + a `node_modules` path), local
