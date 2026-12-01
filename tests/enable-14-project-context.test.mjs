@@ -125,7 +125,7 @@ test("缺模型、工具或 UI 时只展示证据；不猜测、不自动补开"
     const before = persisted();
     for (const cmd of ["resume", "把原文留在输入框，不发送"]) await env.run(cmd, env.ctx(options));
     assert.equal(env.state.messages.filter(m => m.customType === "function-project").length, 2);
-    assert.ok(!env.state.messages.some(m => m.content.includes("把原文留在输入框，不发送")));
+    assert.match(env.state.messages.filter(m => m.customType === "function-project")[1].content, /本轮需求：把原文留在输入框，不发送/, "预览要显示用户提交了什么");
     assert.equal(env.state.modelTurns.length, 0);
     assert.equal(env.state.setCalls.length, 0);
     assert.equal(env.state.entries.length, 0);

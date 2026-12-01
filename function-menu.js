@@ -3372,17 +3372,19 @@ function evidenceForModel(evidence) {
   return { root: evidence.root, git: evidence.git, documents, tech: evidence.tech, scripts: evidence.scripts, recentSession: evidence.sessionText };
 }
 
-function formatEvidenceReport(evidence, hasNeed, imageCount) {
+function formatEvidenceReport(evidence, need = "", imageCount = 0) {
   const { root, git, files, tech, scripts, sessionText } = evidence;
+  const quote = String(need || "").replace(/\s+/g, " ").trim();
   return [
     `## 项目证据：${root}`,
     "仅列事实；阶段、下一步与装配由模型判断。",
+    quote ? `- 本轮需求：${quote.length > 300 ? `${quote.slice(0, 300)}…` : quote}` : "",
+    !quote && imageCount ? `- 本轮需求：见附图（${imageCount} 张）` : "",
     `- 文档：${files.map(file => file.rel).join("、") || "未发现"}`,
     git.branch ? `- Git：${git.branch}${git.head ? ` @ ${git.head}` : ""}；未提交 ${git.changedCount} 个文件` : "- 未读取到 Git 分支",
     git.commits.length ? `- 最近提交：${git.commits.slice(0, 3).join("；")}` : "",
     tech.length || scripts.length ? `- 技术 / 脚本：${[tech.join("、"), scripts.length ? `scripts: ${scripts.join(", ")}` : ""].filter(Boolean).join(" · ")}` : "",
     `- 最近会话记录：${sessionText ? sessionText.split("\n").length : 0} 条`,
-    hasNeed ? "- 本轮包含需求（原文不写入此预览）" : "",
     imageCount ? `- 本轮附有 ${imageCount} 张需求图片` : "",
   ].filter(Boolean).join("\n");
 }
@@ -4330,7 +4332,7 @@ export default function functionMenu(pi) {
     const hasImages = images.length > 0;
     const retryHint = hasImages ? "再次提交需重新附图。" : "";
     const project = readProjectEvidence(ctx);
-    pi.sendMessage({ customType: "function-project", content: formatEvidenceReport(project, Boolean(need) || hasImages, images.length), display: true });
+    pi.sendMessage({ customType: "function-project", content: formatEvidenceReport(project, need, images.length), display: true });
     if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function") {
       ctx?.ui?.notify?.("没有确认界面，只显示项目证据，没有启动模型或装配。", "info");
       return;

@@ -175,7 +175,8 @@ test("边界：/function 传超长文本不崩", async () => {
   const need = "需求".repeat(2000);
   await run(need, { hasUI: false });
   const report = state.messages.find((x) => x.customType === "function-project");
-  assert.match(report?.content || "", /本轮包含需求/, "无 UI 时仍能显示事实");
+  assert.match(report?.content || "", /本轮需求：需求需求/, "无 UI 时也要能看到提交了什么");
+  assert.match(report?.content || "", /…/, "超长需求只截断显示，不撑爆卡片");
   assert.equal(state.modelTurns.length, 0);
 });
 
