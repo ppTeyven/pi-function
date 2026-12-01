@@ -81,9 +81,13 @@ test("/function 的 RPC 图文请求进入已绑定的模型回合，取消不�
   const draft = '/function “按截图整理操作说明”';
   await env.state.submit(draft, context, { images: [attachedImage], source: "rpc" });
   const message = env.state.modelTurns.at(-1);
-  assert.match(message?.content?.[0]?.text ?? "", /需求：按截图整理操作说明/);
-  assert.deepEqual(message.content.filter(part => part.type === "image"), [attachedImage]);
-  assert.match(env.state.messages.find(x => x.customType === "function-project").content, /本轮附有 1 张需求图片/);
+  assert.match(String(message?.content ?? ""), /需求：按截图整理操作说明/);
+  const card = env.state.messages.find(x => x.customType === "function-project");
+  assert.ok(Array.isArray(card.content), "附图时卡片按内容数组发送");
+  assert.match(card.content[0].text, /本轮需求：按截图整理操作说明/);
+  assert.match(card.content[0].text, /本轮附有 1 张需求图片/);
+  assert.deepEqual(card.content.filter(part => part.type === "image"), [attachedImage], "卡片里能看到提交的图片");
+  assert.equal(typeof message.content, "string", "图片只随卡片进入上下文，不在触发消息里重复");
   await startTurn(env, message, context);
   const catalog = await env.tool("suggest_scenario", {}, context);
   assert.ok(catalog.details.project, "图文入口沿用项目证据绑定");
@@ -99,8 +103,10 @@ test("/function 附图但无文字仍进入需求分析，不打开菜单", asyn
   const env = fixture(t);
   await env.state.submit("/function", env.ctx(), { images: [attachedImage] });
   const message = env.state.modelTurns.at(-1);
-  assert.match(message?.content?.[0]?.text ?? "", /需求在随附图片中/);
-  assert.deepEqual(message.content.filter(part => part.type === "image"), [attachedImage]);
+  assert.match(String(message?.content ?? ""), /需求在随附图片中/);
+  const card = env.state.messages.find(x => x.customType === "function-project");
+  assert.match(card.content[0].text, /本轮需求：见附图（1 张）/);
+  assert.deepEqual(card.content.filter(part => part.type === "image"), [attachedImage]);
   assert.equal(env.state.selectCalls.length, 0);
 });
 

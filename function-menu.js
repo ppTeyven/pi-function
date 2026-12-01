@@ -4332,7 +4332,9 @@ export default function functionMenu(pi) {
     const hasImages = images.length > 0;
     const retryHint = hasImages ? "再次提交需重新附图。" : "";
     const project = readProjectEvidence(ctx);
-    pi.sendMessage({ customType: "function-project", content: formatEvidenceReport(project, need, images.length), display: true });
+    // 图片放在可见卡片里（也已进入模型上下文）：既能回看提交了什么，又不重复送两份。
+    const report = formatEvidenceReport(project, need, images.length);
+    pi.sendMessage({ customType: "function-project", content: hasImages ? [{ type: "text", text: report }, ...images] : report, display: true });
     if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function") {
       ctx?.ui?.notify?.("没有确认界面，只显示项目证据，没有启动模型或装配。", "info");
       return;
@@ -4369,7 +4371,7 @@ export default function functionMenu(pi) {
     ].join("\n");
     projectRequest = request;
     try {
-      const content = hasImages ? [{ type: "text", text: ask }, ...images] : ask;
+      const content = ask;
       pi.sendMessage({ customType: PROJECT_ANALYSIS_TRIGGER, content, details: { token: request.token, need }, display: false }, { triggerTurn: true });
     } catch {
       request.invalidated = true;
