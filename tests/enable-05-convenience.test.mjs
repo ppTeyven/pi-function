@@ -27,12 +27,15 @@ function env({ activeCore = true, model = false } = {}) {
 const storeOnDisk = () => JSON.parse(fs.readFileSync(process.env.PI_FUNCTION_STORE, "utf8"));
 
 /* ------------------------- 单 id 直达 ------------------------- */
-test("直达：/function plugin 走固定场景装配（不是动态分析）", async () => {
-  const { state, run } = env();
-  await run("plugin", { confirms: [true] });
-  const entry = state.entries.at(-1);
-  assert.equal(entry.d.id, "plugin", "应识别为固定场景 id");
-  assert.ok(!state.messages.some((x) => x.customType === "function-need"), "不应走动态需求分析");
+test("旧场景短词可以作为需求文字，不触发预设", async () => {
+  const { state, run } = env({ model: true });
+  for (const need of ["plugin", "plugin+api"]) {
+    await run(need, { confirms: [true] });
+    assert.ok(state.modelTurns.at(-1)?.content.includes(`需求：${need}`));
+  }
+  assert.equal(state.setCalls.length, 0);
+  assert.equal(state.selectCalls.length, 0);
+  assert.equal(state.entries.length, 0);
 });
 
 test("直达：/function debug 直接走工作流（不再掉进动态分析）", async () => {
@@ -43,14 +46,14 @@ test("直达：/function debug 直接走工作流（不再掉进动态分析）"
   assert.equal(entry.d.workflow, "debug");
 });
 
-test("直达：/function off 仍走还原，不被场景/工作流 id 抢走", async () => {
+test("直达：/function off 仍走还原，不被工作流 ID 抢走", async () => {
   const { state, run } = env();
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
   await run("off");
   assert.equal(state.entries.at(-1).d.id, null, "off 必须写 null 墓碑");
 });
 
-test("直达：/function resume 仍是项目续接（简历场景用 scenario resume）", async () => {
+test("直达：/function resume 仍是项目续接", async () => {
   const { state, run } = env();
   await run("resume", { hasUI: false });
   assert.ok(state.messages.some((x) => x.customType === "function-project"), "resume 应走项目续接");
@@ -67,7 +70,7 @@ test("直达：不存在的 id 当作需求文本交给模型", async () => {
 /* ------------------------- 装配后下一步 ------------------------- */
 test("通知：装配后给出「还原 /function off · 详情 /function status」", async () => {
   const { state, run } = env();
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
   const text = noticeText(state);
   assert.match(text, /还原 \/function off/);
   assert.match(text, /详情 \/function status/);
@@ -75,15 +78,8 @@ test("通知：装配后给出「还原 /function off · 详情 /function status
 
 test("通知：报的是「启用 N 个，停用 M 个」的紧凑格式", async () => {
   const { state, run } = env();
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
   assert.match(noticeText(state), /当前 \d+ 个可用（新增 \d+，停用 \d+）/);
-});
-
-test("通知：缺装插件的告警带可执行修复建议", async () => {
-  const { state, run } = env();
-  await run("plugin", { confirms: [true] });
-  const text = noticeText(state);
-  if (/需要留意/.test(text)) assert.match(text, /修复：/);
 });
 
 /* ------------------------- status 解释未启用工具 ------------------------- */
@@ -102,11 +98,11 @@ test("status：全部启用时明说「（无）」而不是省略这一行", as
 });
 
 /* ------------------------- 使用反馈 / 菜单排序 ------------------------- */
-test("反馈：装配后 store.recent 记录场景与工作流", async () => {
+test("反馈：装配后记住工作流", async () => {
   const { run } = env();
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
   const saved = storeOnDisk();
-  assert.equal(saved.recent?.scenario, "plugin");
+  assert.equal(saved.recent?.workflow, "debug");
   assert.ok(saved.recent?.at, "应记录时间");
 });
 
@@ -119,24 +115,20 @@ test("反馈：recordUsage 累积 workflow 使用次数（只用于菜单排序�
   assert.equal(store.wfUsage.debug, 2);
 });
 
-test("排序：装配过的场景在 assemble 菜单里排第一", async () => {
+test("排序：最近使用的工作流仍排在第一项", async () => {
   const { state, run } = env();
-  await run("plugin", { confirms: [true] });
-  state.selectCalls.length = 0;
-  await run("assemble", { selects: ["direct", "✓ 完成选择", "plugin", "✓ 完成选择"], confirms: [true] });
-  const picker = state.selectCalls.find((c) => /第 2 步：选任务场景/.test(c.title));
-  assert.ok(picker, "应弹出场景点选列表");
-  assert.match(picker.options[1], /plugin/, `第一项应是刚用过的场景：${picker.options[1]}`);
+  await run("debug", { confirms: [true] });
+  await run("workflow", { selects: [null] });
+  assert.match(state.selectCalls.at(-1).options[1], /^debug ·/);
 });
 
 /* ------------------------- 点按多选 ------------------------- */
-test("点按：多选是 select 循环，不再弹文本输入框", async () => {
+test("点按：从裸 /function 选工作流，完成后不再弹场景选择", async () => {
   const { state, run } = env();
-  await run("assemble", { selects: ["direct", "✓ 完成选择", "plugin", "✓ 完成选择"], confirms: [true] });
-  const titles = state.selectCalls.map((c) => c.title).join(" | ");
-  assert.match(titles, /第 1 步：选工作流/);
-  assert.match(titles, /第 2 步：选任务场景/);
-  assert.ok(!state.messages.some((x) => x.customType === "function-picker"), "不应再发文本列表消息");
+  await run("", { selects: ["workflow ·", "debug", "✓ 完成选择"] });
+  assert.match(state.selectCalls[0].title, /子功能/);
+  assert.ok(state.selectCalls.slice(1).every(c => c.title.startsWith("选工作流")));
+  assert.equal(state.entries.at(-1).d.workflow, "debug");
 });
 
 test("点按：已选项标 ✓，再点一次可取消", async () => {

@@ -1,7 +1,6 @@
 // 两个入口共享证据和显式模型提案；本地不替模型判断项目阶段或选能力。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readCatalog } from "./lib/catalog.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,8 +22,7 @@ function fixture(t, { model = { id: "fixture", input: ["text", "image"] }, enabl
   const ctx = (opts = {}) => ({ ...makeCtx(state, opts), model, cwd, sessionManager: { getSessionId: () => "same", getBranch: () => entries } });
   const run = (cmd, context = ctx()) => state.runFunction(cmd, context);
   const tool = (name, input, context = ctx(), signal) => state.registeredTools.find(t => t.name === name).execute("fixture", input, signal, undefined, context);
-  const catalog = (context = ctx()) => readCatalog(page => tool("suggest_scenario", { page }, context));
-  return { cwd, tools, commands, active, state, ctx, run, tool, catalog, entries };
+  return { cwd, tools, commands, active, state, ctx, run, tool, entries };
 }
 
 const startTurn = (env, message, context) => env.state.handlers.before_agent_start[0]({ messageType: "custom", message, systemPrompt: "base" }, context);
@@ -40,24 +38,24 @@ async function openRequest(env, cmd, context = env.ctx()) {
 }
 
 const progress = { stage: "模型判断：交付说明阶段", goal: "写供用户验收的说明", done: ["转换测试完成"], openTasks: ["收尾文档"], blockers: ["尚无最终样例"], nextSteps: ["补例并校对"], evidence: ["HANDOFF.md"] };
-const docsPlan = () => modelPlan({ standalone: undefined, workflow: "research", plugins: ["npm:manual-kit"], tools: ["manual_render"], skills: ["guide-writing"], gaps: ["缺最终验收样例"], progress });
+const docsPlan = () => modelPlan({ standalone: undefined, workflow: "research", plugins: ["npm:manual-kit"], tools: ["manual_render"], skills: ["guide-writing"], gaps: ["生成无障碍 PDF"], progress });
+const factsIn = (message, key) => JSON.parse(message.content.split("\n").findLast(line => line.startsWith(key)).slice(key.length));
 const persisted = () => [process.env.PI_FUNCTION_STORE, process.env.PI_FUNCTION_PROFILE].map(file => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
 
 test("resume 与需求读取同一份证据，并不预判进度、工作流或能力", async (t) => {
   const env = fixture(t);
   const before = persisted();
   const a = await openRequest(env, "resume");
-  const aData = await env.catalog();
   env.state.handlers.agent_settled[0]({}, env.ctx());
   const need = "把多音字处理结果整理给新同事";
   const b = await openRequest(env, need);
-  const bData = await env.catalog();
+  const aData = factsIn(a, "项目证据："), bData = factsIn(b, "项目证据：");
   assert.match(a.content, /无额外需求/);
   assert.ok(!a.content.includes(need));
   assert.ok(b.content.includes(`需求：${need}`));
-  assert.match(b.content, /按该环节的验收目标选场景，不被文案、图表等产物形式带偏/);
+  assert.match(b.content, /直接从交付物与用户约束推导所需插件、技能、工具，不选预设场景/);
   assert.match(b.content, /不得把用户要验收的可运行功能降成只写文档或规则/);
-  assert.match(b.content, /手动预设是参考/);
+  assert.doesNotMatch(b.content, /nextPage|manualPreset|首场景/);
   assert.match(b.content, /先提交能确定的最小装配；把未取得的材料列为执行前阻塞/);
   assert.match(b.content, /主要目标、核心能力或必要授权未定/);
   assert.match(b.content, /只用普通回复问一个会改变装配的问题；不调用 assemble_scenario，不为提问启用 ask/);
@@ -65,10 +63,13 @@ test("resume 与需求读取同一份证据，并不预判进度、工作流或�
   assert.ok(!JSON.stringify(bData).includes(b.details.token));
   for (const tool of env.state.registeredTools) assert.ok(!Object.hasOwn(tool.parameters.properties, "requestId"));
   assert.deepEqual(aData, bData);
-  assert.match(bData.project.documents[0].excerpt, /\[x\].*转换.*\[ \].*多音字/s);
-  assert.match(aData.project.recentSession, /初版测试/);
-  assert.ok(!("stage" in aData.project));
-  assert.ok(!("ranked" in aData));
+  assert.match(bData.documents[0].excerpt, /\[x\].*转换.*\[ \].*多音字/s);
+  assert.match(aData.recentSession, /初版测试/);
+  assert.ok(!("stage" in aData));
+  const brief = factsIn(b, "已装能力简表（optionalTools 行：[名称,所属插件,已启用]；total 为实际条目数）：");
+  assert.ok(brief.plugins.items.includes("npm:manual-kit"));
+  assert.ok(brief.skills.items.includes("guide-writing"));
+  assert.deepEqual(brief.optionalTools.items.find(row => row[0] === "manual_render"), ["manual_render", "npm:manual-kit", false]);
   assert.equal(env.state.selectCalls.length, 0, "不先用本地工作流选择覆盖模型判断");
   assert.equal(env.state.setCalls.length, 0);
   assert.deepEqual(persisted(), before);
@@ -90,9 +91,8 @@ test("/function 的 RPC 图文请求进入已绑定的模型回合，取消不�
   assert.match(card.content[0].text, /本轮附有 1 张需求图片/);
   assert.deepEqual(card.content.filter(part => part.type === "image"), [attachedImage], "卡片里能看到提交的图片");
   assert.equal(typeof message.content, "string", "图片只随卡片进入上下文，不在触发消息里重复");
-  const catalog = await env.catalog(context);
-  assert.ok(catalog.project, "图文入口沿用项目证据绑定");
-  assert.ok(!JSON.stringify(catalog).includes(attachedImage.data), "不把图片复制进能力目录");
+  assert.match(factsIn(message, "项目证据：").documents[0].path, /HANDOFF\.md/);
+  assert.ok(!message.content.includes(attachedImage.data), "不把图片复制进项目证据或能力简表");
   assert.equal((await env.tool("assemble_scenario", docsPlan(), context)).details.cancelled, true);
   assert.equal(env.state.editorText, draft);
   assert.match(env.state.notices.at(-1).text, /重新附图/);
@@ -165,15 +165,13 @@ test("两种入口按完整模型提案确认启停，取消时不保存也不�
       const current = env.ctx();
       await openRequest(env, cmd, current);
       const plan = docsPlan();
-      assert.equal((await env.tool("assemble_scenario", plan, current)).isError, true, "未查事实不得提交");
-      await env.catalog(current);
       current.ui.confirm = async (_title, text) => {
         assert.match(text, /模型判断：交付说明阶段/);
         assert.match(text, /工具将新增启用：manual_render/);
         assert.match(text, /工具将停用：.*lens_diagnostics.*manual_upload/);
         assert.match(text, /插件工具将全部停用：npm:pi-lens/);
         assert.match(text, /会话技能将停用：pi-lens-lsp-navigation/);
-        assert.match(text, /缺最终验收样例/);
+        assert.match(text, /生成无障碍 PDF/);
         assert.deepEqual(env.state.active, env.active);
         const concurrent = await env.tool("assemble_scenario", plan, current);
         assert.match(concurrent.content[0].text, /已提交/, "等待确认期间不能再打开一次确认");
@@ -206,38 +204,40 @@ test("两种入口按完整模型提案确认启停，取消时不保存也不�
   }
 });
 
-test("项目分页：跳到末页不是读完；每项可回读，确认前目录变动使旧页失效", async t => {
+test("有数百项工具也能直接提交需求清单，不选预设且不用翻目录", async t => {
   const env = fixture(t), ctx = env.ctx({ confirms: [true] });
-  fs.appendFileSync(path.join(env.cwd, "HANDOFF.md"), "长文档跨页📷核对证据\n".repeat(300));
-  const extra = pkgTools("large-kit", Array.from({ length: 480 }, (_, i) => `kit_${i}`));
-  for (const tool of extra) tool.description = "超长工具描述与证据📷".repeat(22);
-  env.state.tools.push(...extra);
-  await openRequest(env, "有大目录的项目", ctx);
-  const first = await env.tool("suggest_scenario", {}, ctx);
-  const last = first.details.totalPages;
-  assert.ok(last > 3);
-  assert.equal((await env.tool("suggest_scenario", { page: last + 1 }, ctx)).isError, true);
-  await env.tool("suggest_scenario", { page: last }, ctx);
-  assert.match((await env.tool("assemble_scenario", docsPlan(), ctx)).content[0].text, /尚未读全.*page:2/);
-  await openRequest(env, "重新读取整个大目录", ctx);
-  const data = await env.catalog(ctx);
-  assert.deepEqual(data.inventory.tools.map(t => t.name), env.state.tools.map(t => t.name));
-  assert.match(data.project.documents[0].excerpt, /长文档跨页📷核对证据/);
-  assert.ok(!JSON.stringify(data).includes("�"), "分页不切断 Unicode 字符");
-  env.state.tools.pop();
-  assert.match((await env.tool("assemble_scenario", docsPlan(), ctx)).content[0].text, /目录已变化/);
-  assert.equal(env.state.setCalls.length, 0);
-  assert.equal((await env.tool("suggest_scenario", {}, ctx)).details.page, 1);
+  fs.appendFileSync(path.join(env.cwd, "HANDOFF.md"), "长文档中的验收证据📷\n".repeat(300));
+  env.state.tools.push(...pkgTools("large-kit", Array.from({ length: 480 }, (_, i) => `kit_${i}`)));
+  await openRequest(env, "用手册渲染工具交付操作说明", ctx);
+  const { workflow, ...plan } = docsPlan();
+  const result = await env.tool("assemble_scenario", plan, ctx);
+  assert.equal(result.details.status, "applied", result.content[0].text);
+  assert.equal(result.details.workflow, "direct");
+  assert.deepEqual(result.details.enabled, ["manual_render"]);
+  assert.doesNotMatch(result.content[0].text, /使用手册.*场景|预设/);
 });
 
-test("较小的 context-mode 限额同样约束模型实际收到的字节数", async t => {
+test("按需查得到简表外的工具，宽查询只返回限额内的完整记录", async t => {
   const env = fixture(t); const old = process.env.CTX_REPLACE_TRIGGER_BYTES;
   t.after(() => { if (old === undefined) delete process.env.CTX_REPLACE_TRIGGER_BYTES; else process.env.CTX_REPLACE_TRIGGER_BYTES = old; });
   process.env.CTX_REPLACE_TRIGGER_BYTES = "1024";
-  await openRequest(env, "测试小页");
-  await readCatalog(async page => {
-    const r = await env.tool("suggest_scenario", { page }); assert.ok(Buffer.byteLength(r.content[0].text) <= 1024); return r;
-  });
+  const extra = pkgTools("large-kit", Array.from({ length: 160 }, (_, i) => `kit_${i}`));
+  for (const tool of extra) tool.description = "工具说明与核对证据📷".repeat(22);
+  env.state.tools.push(...extra);
+  const trigger = await openRequest(env, "核对一项专业能力");
+  assert.ok(!trigger.content.includes("kit_159"), "不把无关工具的全量目录塞进提示");
+  const broad = await env.tool("suggest_scenario", { query: "kit_", kind: "tool" });
+  assert.ok(!broad.isError);
+  const body = broad.content[0].text, { total, items } = JSON.parse(body);
+  assert.equal(total, 160);
+  assert.ok(items.length > 0 && items.length < total);
+  assert.ok(Buffer.byteLength(body) <= 1024);
+  assert.doesNotMatch(body, /nextPage|manualPreset|�/);
+  const exact = JSON.parse((await env.tool("suggest_scenario", { ids: ["kit_159"] })).content[0].text);
+  assert.equal(exact.total, 1);
+  assert.deepEqual(exact.items.map(({ id, owner, active }) => [id, owner, active]), [["kit_159", "npm:large-kit", false]]);
+  const missing = await env.tool("suggest_scenario", { query: "不存在的专业能力" });
+  assert.deepEqual(JSON.parse(missing.content[0].text), { total: 0, items: [] });
 });
 
 test("宿主必须启动真实回合：错标记、跨会话、跨工作区和取消信号不授权读取或提案", async (t) => {
@@ -269,12 +269,11 @@ test("目录变化拒绝旧计划；回合结束或触发消息重放均不能�
   const env = fixture(t);
   const current = env.ctx();
   const message = await openRequest(env, "resume", current);
-  await env.catalog(current);
   current.ui.confirm = async () => { env.state.tools.splice(env.state.tools.findIndex(t => t.name === "manual_render"), 1); return true; };
   const res = await env.tool("assemble_scenario", docsPlan(), current);
   assert.equal(res.details.cancelled, true);
   env.state.handlers.agent_settled[0]({}, current);
-  assert.ok(!(await env.catalog(current)).project, "普通调用不再看到过期项目证据");
+  assert.doesNotMatch((await env.tool("suggest_scenario", {}, current)).content[0].text, /HANDOFF\.md/, "普通调用不再看到过期项目证据");
   assert.equal((await env.tool("assemble_scenario", docsPlan(), current)).isError, true);
   assert.equal((await env.tool("assemble_scenario", { ...docsPlan(), standalone: true }, current)).isError, true);
   await startTurn(env, message, current);
@@ -291,15 +290,17 @@ test("恢复只应用存档里确认过的模型清单，不用新文档或分�
   const env = fixture(t);
   const ctx = env.ctx({ confirms: [true] });
   await openRequest(env, "resume", ctx);
-  await env.catalog(ctx);
   const applied = await env.tool("assemble_scenario", docsPlan(), ctx);
   assert.ok(!applied.isError, applied.content[0].text);
   const last = env.state.entries.at(-1).d;
   fs.writeFileSync(path.join(env.cwd, "HANDOFF.md"), "- [ ] 开发 Pi 插件，分析 LSP 错误");
-  const { pi, state } = makePi({ tools: env.tools, active: env.active, commands: env.commands });
-  m.default(pi);
-  const reload = { ...makeCtx(state), cwd: env.cwd, sessionManager: { getSessionId: () => "same", getBranch: () => [{ type: "custom", customType: "function-scenario", data: last }] } };
-  await state.handlers.before_agent_start[0]({ systemPrompt: "base" }, reload);
-  assert.deepEqual(state.active, applied.details.tools);
-  assert.equal(state.entries.length, 0, "恢复不重新提交或增加统计");
+  const legacy = { ...last, id: "docs", custom: { ...last.custom, plan: { ...last.custom.plan, scenario: "docs" } } };
+  for (const saved of [last, legacy]) {
+    const { pi, state } = makePi({ tools: env.tools, active: env.active, commands: env.commands });
+    m.default(pi);
+    const reload = { ...makeCtx(state), cwd: env.cwd, sessionManager: { getSessionId: () => "same", getBranch: () => [{ type: "custom", customType: "function-scenario", data: saved }] } };
+    await state.handlers.before_agent_start[0]({ systemPrompt: "base" }, reload);
+    assert.deepEqual(state.active, applied.details.tools);
+    assert.equal(state.entries.length, 0, "恢复不重新提交或增加统计");
+  }
 });

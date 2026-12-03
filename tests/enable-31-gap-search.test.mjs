@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EXT, isolate, makePi, makeCtx, coreTools, skillInfo, modelAssemblyTools, modelPlan } from "./lib/mock-pi.mjs";
-import { readCatalog } from "./lib/catalog.mjs";
 
 isolate();
 const m = await import(EXT);
@@ -22,7 +21,6 @@ async function fixture(t, { finders = ["find-skills", "find-skill-skillhub"], ap
   const start = (message, skills = []) => hook("before_agent_start", { messageType: "custom", message, systemPrompt: "base", systemPromptOptions: { skills } });
   const tool = (name, p, c = ctx) => state.registeredTools.find(x => x.name === name).execute("t", p, undefined, undefined, c);
   await state.runFunction(need, ctx); start(state.modelTurns.at(-1));
-  await readCatalog(page => tool("suggest_scenario", { page }));
   const result = await tool("assemble_scenario", modelPlan({ standalone: undefined, progress, gaps }));
   const searches = () => state.modelTurns.filter(x => x.customType === "function-gap-search");
   return { state, ctx, start, tool, hook, result, searches };

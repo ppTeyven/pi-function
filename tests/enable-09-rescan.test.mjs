@@ -91,10 +91,13 @@ function env() {
 
 const readStore = () => JSON.parse(fs.readFileSync(process.env.PI_FUNCTION_STORE, "utf8"));
 
-test("重扫：/function status（子功能）也会重新扫描并落盘 lastScanAt", async () => {
+test("重扫：/function status 发现真实条目，不给新条目分配场景", async () => {
   const { run } = env();
   await run("status");
-  assert.ok(readStore().lastScanAt, "status 也应触发扫描");
+  const saved = readStore();
+  assert.ok(saved.lastScanAt, "status 也应触发扫描");
+  assert.ok(saved.known["npm:pi-lens"].tools.includes("lens_diagnostics"));
+  assert.ok(!Object.hasOwn(saved.known["npm:pi-lens"], "scenario"));
 });
 
 test("重扫：子功能之间新增的工具会被识别成「新增能力」", async () => {
@@ -114,6 +117,6 @@ test("重扫：装配用的是实时工具清单（不读 store 缓存）", asyn
   // 先让 store 建立，再加工具，直接装配
   await run("status");
   tools.push(...pkgTools("pi-lens", ["hot_added"]));
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
   assert.ok(state.active.includes("hot_added"), `新工具应立刻被装配：${state.active.join(",")}`);
 });

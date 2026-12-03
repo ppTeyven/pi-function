@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import functionMenu from "../function-menu.js";
 
-const { values } = parseArgs({ options: { out: { type: "string" }, sdk: { type: "string" }, case: { type: "string" }, limit: { type: "string" }, "case-timeout-seconds": { type: "string" }, resume: { type: "boolean" }, diagnose: { type: "boolean" } } });
+const { values } = parseArgs({ options: { out: { type: "string" }, sdk: { type: "string" }, case: { type: "string" }, range: { type: "string" }, limit: { type: "string" }, "case-timeout-seconds": { type: "string" }, resume: { type: "boolean" }, diagnose: { type: "boolean" }, "diagnostic-inputs": { type: "string" } } });
 const here = name => new URL(name, import.meta.url);
 const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
 const sha256 = value => createHash("sha256").update(value).digest("hex");
@@ -24,39 +24,38 @@ function saveCheckpoint(file, record) {
   }
 }
 
-// Only record visible model text and tool protocol events, never reasoning blocks or raw prompts.
-function describeOutcome(entries, plan) {
+// Record actual protocol events; only errors include bounded visible diagnostic text, never raw prompts or reasoning.
+function describeOutcome(entries, plan, confirmations) {
   const messages = entries.filter(entry => entry.type === "message").map(entry => entry.message);
   const blocks = (content) => Array.isArray(content) ? content : [];
   const textOf = (content) => typeof content === "string" ? content
     : blocks(content).filter(part => part.type === "text").map(part => part.text).join("\n");
   const assistant = messages.filter(msg => msg.role === "assistant");
-  const requestPrompt = messages.filter(msg => msg.role === "user").map(msg => textOf(msg.content))
-    .findLast(text => text.startsWith("装配请求 ID："));
-  const requestId = /^装配请求 ID：([^\r\n]+)/.exec(requestPrompt ?? "")?.[1];
   const results = new Map(messages.filter(msg => msg.role === "toolResult").map(msg => [msg.toolCallId, msg]));
+  const targeted = args => Object.keys(args).every(key => ["query", "ids", "kind"].includes(key))
+    && (typeof args.query === "string" && args.query.trim() && args.ids === undefined
+      || Array.isArray(args.ids) && args.ids.length > 0 && args.ids.every(id => typeof id === "string" && id.trim()) && args.query === undefined);
   const calls = assistant.flatMap(msg => blocks(msg.content).filter(part => part.type === "toolCall")).map(call => {
-    const result = results.get(call.id);
+    const result = results.get(call.id), args = call.arguments ?? {};
     const state = !result ? "no-result" : result.isError ? "error" : "ok";
-    const binding = ["suggest_scenario", "assemble_scenario"].includes(call.name) && (requestId || call.arguments?.requestId !== undefined)
-      ? (call.arguments?.requestId === undefined ? "omitted" : !requestId ? "unexpected" : call.arguments.requestId === requestId ? "matched" : "mismatched")
-      : null; // 新版正常调用由宿主绑定，不把没有模型 ID 当成遗漏。
-    return { tool: call.name, state, ...(binding ? { requestIdBinding: binding } : {}),
-      ...(state === "error" ? { error: textOf(result.content).slice(0, 1000) } : {}) };
+    return { tool: call.name, state,
+      ...(call.name === "suggest_scenario" ? { targeted: Boolean(targeted(args)) } : {}),
+      ...(call.name === "assemble_scenario" ? {
+        direct: !["scenario", "standalone", "requestId"].some(key => Object.hasOwn(args, key)),
+        declined: result?.details?.status === "declined",
+      } : {}),
+      ...(state === "error" ? { error: textOf(result.content).slice(0, 600) } : {}) };
   });
-  const attempted = calls.filter(call => call.tool === "assemble_scenario");
   const final = assistant.at(-1);
-  return {
-    outcome: plan ? "validated" : attempted.some(call => call.state === "error") ? "proposal-rejected"
-      : attempted.length ? "proposal-without-validation" : "no-proposal-call",
-    calls,
-    final: final ? { stopReason: final.stopReason, text: textOf(final.content).slice(0, 1200) } : null,
-  };
+  return { calls, confirmations, ...(plan && !values.diagnose ? {} : {
+    final: final ? { stopReason: final.stopReason, text: textOf(final.content).slice(0, 850) } : null,
+  }) };
 }
 
 async function capture() {
   assert.ok(values.out && sdkFile, "Supply --out <capture.json>; supply --sdk <Pi SDK dist/index.js> if not using Windows pi-web.");
-  assert.ok(!values.diagnose || values.case, "--diagnose requires --case <id>; diagnostic output cannot be used for the release gate.");
+  assert.ok(!values.diagnose || values.case || values["diagnostic-inputs"], "--diagnose requires --case <id> or --diagnostic-inputs <synthetic-inputs.json>.");
+  assert.ok(!values["diagnostic-inputs"] || values.diagnose, "Custom synthetic inputs are only allowed with --diagnose and cannot count toward release.");
   assert.equal(fs.existsSync(values.out), Boolean(values.resume), values.resume ? "No checkpoint to resume." : "Output exists; use --resume or choose a new path.");
   const limit = values.limit === undefined ? 33 : Number(values.limit);
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 33, "--limit must be between 1 and 33.");
@@ -66,10 +65,19 @@ async function capture() {
   const bytes = fs.readFileSync(here("g3-g4-v1.json"));
   const datasetSha = sha256(bytes);
   const implementationSha = sha256(fs.readFileSync(here("../function-menu.js")));
+  const collectorSha = sha256(fs.readFileSync(here("capture-llm.mjs")));
   assert.equal(datasetSha, fs.readFileSync(here("g3-g4-v1.sha256"), "utf8").trim());
   // Only the input text and synthetic catalog metadata enter the host. No labels are sent.
   const fixture = JSON.parse(bytes);
-  const inputs = fixture.cases.filter(({ id }) => !values.case || id === values.case).map(({ id, text }) => ({ id, text }));
+  const diagnosticBytes = values["diagnostic-inputs"] ? fs.readFileSync(values["diagnostic-inputs"]) : null;
+  const examples = diagnosticBytes ? JSON.parse(diagnosticBytes) : fixture.cases;
+  if (diagnosticBytes) assert.ok(Array.isArray(examples) && examples.length > 0 && examples.length <= 12
+    && examples.every(row => /^D\d{2}$/.test(row?.id) && typeof row.text === "string" && row.text.trim() && row.text.length <= 1500)
+    && new Set(examples.map(row => row.id)).size === examples.length, "Expected up to 12 distinct diagnostic {id: 'D01', text: '...'} rows.");
+  const [first, last] = values.range?.split(":") || [];
+  if (values.range) assert.ok(!values.case && values.range === `${first}:${last}` && first <= last
+    && [first, last].every(id => examples.some(row => row.id === id)), "Supply an inclusive range such as --range A01:A11, without --case.");
+  const inputs = examples.filter(({ id }) => (!values.case || id === values.case) && (!first || id >= first && id <= last)).map(({ id, text }) => ({ id, text }));
   assert.ok(inputs.length, "Unknown case id.");
   const sdkUrl = pathToFileURL(path.resolve(sdkFile));
   const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(sdkUrl.href);
@@ -96,15 +104,16 @@ async function capture() {
     assert.ok(modelRuntime.hasConfiguredAuth(provider), `No usable credential configured for ${provider}.`);
     const host = new URL(model.baseUrl).hostname;
     assert.ok(!/(proxy|gateway|relay)/i.test(host), "Configured model endpoint appears to be a proxy/gateway/relay; no request sent.");
-    const identity = { version: 1, origin: values.diagnose ? "pi-sdk-llm-diagnostic" : "pi-sdk-real-llm", model: { provider, id: modelId, thinking: defaultThinkingLevel ?? null }, datasetSha, implementationSha };
+    const identity = { version: 2, origin: values.diagnose ? "pi-sdk-llm-diagnostic" : "pi-sdk-real-llm", model: { provider, id: modelId, thinking: defaultThinkingLevel ?? null }, datasetSha, implementationSha, collectorSha,
+      ...(diagnosticBytes ? { diagnosticsSha: sha256(diagnosticBytes) } : {}) };
     const record = values.resume ? readJson(values.out) : { ...identity, cases: [] };
     const { cases, ...savedIdentity } = record;
     assert.deepEqual(savedIdentity, identity, "Checkpoint dataset, implementation or model settings do not match. Use a new path.");
     const completed = new Set(cases.map(row => row.id));
     assert.equal(completed.size, cases.length, "Checkpoint contains duplicate case IDs.");
-    assert.ok(cases.every(row => fixture.cases.some(x => x.id === row.id) && Object.hasOwn(row, "plan")), "Checkpoint contains invalid cases.");
+    assert.ok(cases.every(row => examples.some(x => x.id === row.id) && Object.hasOwn(row, "plan") && Array.isArray(row.protocol?.calls)), "Checkpoint contains invalid cases.");
     const pending = inputs.filter(({ id }) => !completed.has(id)).slice(0, limit);
-    console.log(`Model: ${provider}/${modelId} @ ${host}; ${pending.length} new public/synthetic case(s), ${completed.size}/33 already captured. No proposals will be approved.`);
+    console.log(`Model: ${provider}/${modelId} @ ${host}; ${pending.length} new public/synthetic case(s), ${completed.size}/${examples.length} already captured. No proposals will be approved.`);
     if (!values.resume) fs.writeFileSync(values.out, JSON.stringify(record, null, 2) + "\n", { flag: "wx", flush: true });
     if (!pending.length) return;
     const packageDir = path.join(agentDir, "npm");
@@ -131,6 +140,8 @@ async function capture() {
       try {
         await session.bindExtensions({ mode: "interactive", onError: () => { extensionError = true; }, uiContext: { notify: () => {}, confirm: async () => { confirmations++; return false; } } });
         const before = session.getActiveToolNames();
+        const storageSnapshot = () => [process.env.PI_FUNCTION_STORE, process.env.PI_FUNCTION_PROFILE].map(file => fs.existsSync(file) ? sha256(fs.readFileSync(file)) : null);
+        const beforeStorage = storageSnapshot();
         const done = new Promise((resolve, reject) => {
           unsubscribe = session.subscribe(event => {
             if (event.type === "turn_end") turns++;
@@ -141,7 +152,9 @@ async function capture() {
         await Promise.all([done, session.prompt(`/function “${text}”`)]);
         assert.ok(!extensionError, `${id}: extension failed during the model turn.`);
         assert.deepEqual(session.getActiveToolNames(), before);
+        assert.deepEqual(storageSnapshot(), beforeStorage, `${id}: a read or decline changed persisted state.`);
         const entries = sessionManager.getBranch();
+        assert.ok(!entries.some(entry => entry.type === "custom" && entry.customType === "function-scenario"), `${id}: an unapproved plan was saved.`);
         const reports = entries.filter(entry => entry.type === "custom_message" && entry.customType === "function-proposal");
         const plan = reports.at(-1)?.details?.plan ?? null;
         assert.ok(!plan || confirmations === 1);
@@ -152,11 +165,11 @@ async function capture() {
           throw new Error(`${id}: model request failed (${code}); no cases fabricated or provider switched.`);
         }
         assert.equal(sha256(fs.readFileSync(here("../function-menu.js"))), implementationSha, "Implementation changed during capture; cannot attach new results to this checkpoint.");
-        const diagnostic = values.diagnose || !plan ? describeOutcome(entries, plan) : null;
-        cases.push({ id, plan, ...(diagnostic ? { diagnostic } : {}) });
+        const protocol = describeOutcome(entries, plan, confirmations);
+        cases.push({ id, plan, protocol });
         cases.sort((a, b) => a.id.localeCompare(b.id));
         saveCheckpoint(values.out, record);
-        console.log(`${id}: ${plan ? `validated proposal (${plan.scenario}), declined by fixture` : diagnostic.outcome} · saved ${cases.length}/33`);
+        console.log(`${id}: ${plan ? "validated proposal, declined by fixture" : "no validated proposal"}; ${protocol.calls.length} tool call(s) · saved ${cases.length}/${examples.length}`);
       } finally {
         clearTimeout(timer);
         unsubscribe?.();

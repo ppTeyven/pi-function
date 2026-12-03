@@ -26,10 +26,13 @@ test("路由：/function 无参且无 UI 时直接退出，不改工具集", asy
   assert.equal(state.setCalls.length, 0);
 });
 
-test("路由：无参打开子功能菜单，取消后不装配", async () => {
+test("路由：裸 /function 只列实用入口，不再提供预设场景", async () => {
   const { state, run } = env();
   await run("", { selects: [null] });
-  assert.match(state.selectCalls[0].title, /子功能/);
+  const [{ title, options }] = state.selectCalls;
+  assert.match(title, /子功能/);
+  assert.doesNotMatch(options.join("\n"), /场景|assemble ·|scenario ·/i);
+  assert.deepEqual(options.map(option => option.split(" · ")[0]), ["resume", "workflow", "profile", "scan", "status", "stats", "off"]);
   assert.equal(state.setCalls.length, 0);
   assert.match(noticeText(state), /已取消/);
 });
@@ -55,36 +58,28 @@ test("路由：/function assign 缺参数给用法提示", async () => {
   assert.match(noticeText(state), /用法/);
 });
 
-test("路由：/function assign 未知场景被拒绝", async () => {
+test("路由：/function assign 不再支持场景归类", async () => {
   const { state, run } = env();
-  await run("assign npm:pi-lens not-a-scene");
-  assert.match(noticeText(state), /未知场景 id/);
-});
-
-test("路由：/function assign 成功写入 overrides", async () => {
-  const { run } = env();
+  const before = m.loadStore().overrides;
   await run("assign npm:pi-lens plugin");
-  assert.equal(readStore().overrides["npm:pi-lens"], "plugin");
+  assert.match(noticeText(state), /不再支持场景归类/);
+  assert.deepEqual(readStore().overrides, before);
 });
 
-test("路由：/function assign none 表示取消归类", async () => {
+test("路由：仍能手动排除资源并恢复可选", async () => {
   const { run } = env();
   await run("assign npm:pi-lens none");
   assert.equal(readStore().overrides["npm:pi-lens"], "none");
+  await run("assign npm:pi-lens auto");
+  assert.ok(!Object.hasOwn(readStore().overrides, "npm:pi-lens"));
 });
 
-/* ---------------- 场景直达 / 组合 ---------------- */
+/* ---------------- 工作流直达 ---------------- */
 test("路由：/function <工作流id> 走工作流装配", async () => {
   const { state, run } = env();
   await run("research", { confirms: [true] });
   assert.equal(state.entries.at(-1).d.id, "workflow");
   assert.equal(state.entries.at(-1).d.workflow, "research");
-});
-
-test("路由：/function <a>+<b> 组合装配", async () => {
-  const { state, run } = env();
-  await run("plugin+api", { confirms: [true] });
-  assert.equal(state.entries.at(-1).d.id, "plugin+api");
 });
 
 test("路由：别名 /pi-function 能调用相同的状态功能", async () => {

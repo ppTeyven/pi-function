@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.0
+
+- `/function resume` and `/function "need"` now propose an exact plugin, skill and tool list directly from the requirement and project evidence. They don't pick a scenario or read every catalog page. Installed capabilities can be checked by keyword or exact ID. Changes still require confirmation.
+- Removed manual scenario selectors, shortcuts and restoration of preset-only records. Bare `/function` now lists only utilities. Independent workflows and previously approved exact model lists still restore.
+
 ## 3.1.0
 
 ### Images in project requests and read-only capability lookup

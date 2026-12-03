@@ -79,7 +79,7 @@ test("off：defaultTools 用 plain 列表时完全按配置", async () => {
 
 test("off：写 null 墓碑并清 active", async () => {
   const { state, run } = offEnv();
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
   await run("off");
   assert.equal(state.entries.at(-1).d.id, null);
 });

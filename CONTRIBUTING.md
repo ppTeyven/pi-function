@@ -26,7 +26,7 @@ Layout:
 
 - `tests/enable-*.test.mjs` — behaviour tests driven by a mock `pi` (`tests/lib/mock-pi.mjs`)
 - `tests/banner.test.mjs` — asset geometry
-- `tests/sdk/project-flow.test.mjs` — real SDK settlement, catalog pages, approval, finder read/blocked writes, registry outcomes and image history; only model/HTTPS responses are fixtures. Set `PI_FUNCTION_TEST_SDK` to an installed SDK `dist/index.js` if it isn't locally resolvable or bundled with Windows pi-web. This test never downloads an SDK or uses your credentials.
+- `tests/sdk/project-flow.test.mjs` — real SDK settlement, direct proposal, approval, read-only gap lookup and image history. Only model/HTTPS responses are fixtures. Set `PI_FUNCTION_TEST_SDK` to an installed SDK `dist/index.js` if it isn't available beside pi-web. The test never downloads an SDK or uses your credentials.
 
 The mock is deliberate. A tool's `sourceInfo` differs between built-in tools
 (`builtin:<name>`), npm packages (`npm:<pkg>` + a `node_modules` path), local
@@ -39,8 +39,8 @@ Rules the suite enforces (do not weaken these):
 |---|---|
 | `EXT_VERSION` equals `package.json` version | `enable-*` |
 | `/function off` keeps `read/bash/edit/write` even when they are not `builtin:` | `enable-21` |
-| Manual presets retain required-capability checks; model proposals are never auto-expanded | `enable-19`, `enable-08` |
-| `store.active` written by `applyScenario` is readable by `loadStore` | `enable-29` |
+| Preset selectors, shortcuts and restoration are retired; independent workflows remain | `enable-04`, `enable-16`, `enable-26` |
+| Model proposals never auto-expand and restore only previously confirmed IDs | `enable-08`, `enable-14` |
 | No tool name reaches `setActiveTools` unless it is registered | `enable-28` (properties) |
 
 ## Versioning
@@ -48,8 +48,8 @@ Rules the suite enforces (do not weaken these):
 Both places, always together:
 
 ```text
-package.json      "version": "3.0.1"
-function-menu.js  const EXT_VERSION = "3.0.1";
+package.json      "version": "4.0.0"
+function-menu.js  const EXT_VERSION = "4.0.0";
 ```
 
 `/function status` prints `EXT_VERSION`; npm and the gallery read `package.json`.
@@ -57,37 +57,23 @@ function-menu.js  const EXT_VERSION = "3.0.1";
 ## Release checklist
 
 1. Bump both versions (above).
-2. Add a `## 3.0.1` section at the top of `CHANGELOG.md`. Version headings follow
-   Pi's changelog format (`## 3.0.1`), which is what Pi matches against
-   `package.json` when showing an update notice.
-3. Run `npm test`, then capture and score the release benchmark. `npm run capture:release -- --out <new-results.json> --limit 8` starts a batch; repeat with `--resume --out <same-file> --limit 8` for the remaining cases (one writer per file). Each case is saved before moving to the next. Capture uses the configured Pi model on synthetic/public evidence and declines every confirmation. Supply `--sdk <dist/index.js>` outside Windows pi-web. Once complete, `npm run verify:release -- --results <same-file>` rejects partial, stale, or wrong-dataset results. See `TEST-PLAN.md` for the other gates. Do not change labels to make a run pass.
+2. Put the matching `## 4.0.0` heading in `CHANGELOG.md` so Pi can show the version notice.
+3. Run `npm test` and `npm run test:sdk`. Capture the 33 frozen cases against the exact release code and current model with `npm run capture:release -- --out <results.json>`. `--limit`, `--resume`, and `--range A01:A11` allow bounded, non-overlapping captures. Score with `npm run verify:release -- --results <results.json>` (repeat `--results` for distinct batches). The verifier checks hashes, capability coverage, and the real direct-proposal protocol. See the [release validation plan](https://github.com/ppTeyven/pi-function/blob/main/TEST-PLAN.md). Reuse no older model results and do not rerun accepted samples to pick better answers.
 4. Commit, tag, push:
    ```bash
-   git commit -am "release: 3.0.1"
-   git tag v3.0.1
-   git push origin main v3.0.1
+   git commit -m "release: 4.0.0"
+   git tag -a v4.0.0 -m "Pi-function 4.0.0"
+   git push --atomic origin main v4.0.0
    ```
-5. Publish:
-   ```bash
-   npm publish
-   ```
-   The first publish of a new package goes through **staged publishing**: the
-   registry initially shows a placeholder version `0.0.0-stage` described as
-   *"Temporary package placeholder for staged publishing"*. That is normal —
-   the real version replaces it within a minute or two. Verify:
-   ```bash
-   npm view pi-function version
-   ```
+5. Publish the checked tarball, not a second pack from the working tree. Verify the version, `latest`, and integrity returned by the official registry. If publication was accepted but is still propagating, wait and read back; do not submit twice.
 6. GitHub release:
    ```bash
-   gh release create v3.0.1 --notes-file notes.md
+   gh release create v4.0.0 --verify-tag --latest --notes-file notes.md
    ```
 
 ### Diagnose a missing proposal
 
-If a case times out before saving a result, resume its checkpoint with `--case-timeout-seconds 240`. This only changes how long the collector waits (default 120 seconds); it does not rerun recorded cases or change scoring.
-
-Run `npm run capture:release -- --diagnose --case <id> --out <new-local-file.json>` to investigate one case without replacing its accepted release capture. Cases without a valid proposal also record diagnostics during ordinary capture. This logs tool outcomes, unexpected legacy request ID use (not the ID itself), and the model's final visible text. It does not log raw prompts or reasoning. Diagnostic artifacts are deliberately rejected by `verify:release`; do not commit local capture files.
+If a case times out before saving a result, resume its checkpoint with `--case-timeout-seconds 240`. This only changes how long the collector waits. Use `npm run capture:release -- --diagnose --case <id> --out <diagnostic.json>` for an independent investigation. To run separate development examples, pass `--diagnose --diagnostic-inputs <file>` with a small array of synthetic `{ "id": "D01", "text": "…" }` rows. Keep private project data out of these inputs. The collector records tool outcomes and, on a failed or diagnostic case, bounded visible text—never raw prompts or reasoning. The release verifier rejects all diagnostics. Do not commit captures.
 
 ## npm credentials
 
@@ -115,10 +101,6 @@ schedule, so a fresh release can take hours to days to appear.
 - **Treat `suggest_scenario` and `assemble_scenario` as infrastructure.**
   `/function off` keeps both available unless explicitly excluded in Pi settings;
   project commands do not change the active set to start model analysis.
-- The model chooses project stage, targets, workflow and exact resources.
-  `suggest_scenario` lists facts; `assemble_scenario` validates the submitted IDs,
-  displays the enable/disable diff, and only applies an approved proposal. No local
-  ranker, default bundle, or automatic capability refill on this path.
+- The model derives exact resources directly from the requirement and project evidence; workflow is optional. The first request includes bounded evidence and a capability summary. `suggest_scenario` optionally verifies a keyword or exact resource ID; `assemble_scenario` validates the submitted IDs, previews the diff and only applies an approved proposal. No scene ID, mandatory catalog reads, local ranking or default bundle on this path.
 - Project evidence and proposals bind to an active `before_agent_start` turn using host-only custom-message metadata, never a model-supplied ID. `agent_settled` retires the binding. Standalone model assembly in an ordinary turn must explicitly submit `standalone: true` and omit project progress, so an expired project proposal cannot fall back to standalone confirmation.
-- Report model-unavailable states, gaps, declined proposals, and host readback
-  mismatches explicitly. Keep the manual preset path separate from model plans.
+- Report model-unavailable states, gaps, declined proposals, and host readback mismatches explicitly. Independent workflows remain supported; there is no manual scene preset path.

@@ -21,7 +21,7 @@ function env() {
 
 test("系统提示：确认装配后追加工作流、实际能力和开工门槛，同时保留原提示", async () => {
   const { run, prompt } = env();
-  await run("scenario plugin");
+  await run("debug");
   const text = await prompt();
   for (const expected of [
     /^BASE/, /当前组合（\/function 装配）/, /流程：.*→/, /检查点：/, /完成标准：/,
@@ -48,7 +48,7 @@ test("没有持久化装配时，启动模型不追加提示", async () => {
 
 test("装配状态显示版本和实际技能", async () => {
   const { state, run } = env();
-  await run("scenario plugin");
+  await run("debug");
   await run("status");
   const text = noticeText(state);
   assert.ok(text.includes(`扩展版本：v${m.EXT_VERSION}`));
@@ -66,7 +66,7 @@ test("组合工作流提案：两种执行方式的标题和步骤同时可见",
 test("模型装配：可见提案包含流程和验收，回执列实际工具、用途、技能数和还原入口", async () => {
   const { state, ctx } = env();
   const assemble = state.registeredTools.find(t => t.name === "assemble_scenario");
-  const plan = modelPlan({ scenario: "plugin", workflow: "debug", plugins: ["npm:pi-lens"], tools: ["lens_diagnostics"], skills: ["pi-lens-lsp-navigation"] });
+  const plan = modelPlan({ workflow: "debug", plugins: ["npm:pi-lens"], tools: ["lens_diagnostics"], skills: ["pi-lens-lsp-navigation"] });
   const result = await assemble.execute("1", plan, undefined, undefined, ctx);
   assert.ok(!result.isError, result.content[0].text);
   assert.deepEqual(state.messages.map(x => x.customType), ["function-proposal", "function-assembled"]);

@@ -205,7 +205,8 @@ test("恢复：/function off 会清空 store.active", async () => {
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
   const run = (a, o) => state.runFunction(a, makeCtx(state, o || {}));
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
+  assert.equal(readStore().active?.workflow, "debug");
   await run("off");
   assert.equal(readStore().active, null);
 });
@@ -264,16 +265,17 @@ test("assign：不存在的条目被拒绝，不写幽灵数据", async () => {
   const tools = [...coreTools()];
   const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
   m.default(pi);
-  await state.runFunction("assign npm:definitely-not-a-package plugin", makeCtx(state));
+  await state.runFunction("assign npm:definitely-not-a-package none", makeCtx(state));
   assert.equal(state.notices.some((n) => /没有找到/.test(n.text)), true, "应拒绝并提示");
 });
 
-test("assign：存在的条目仍能归类", async () => {
-  const tools = [...coreTools(), ...pkgTools("pi-lens", ["a"])];
-  const { pi, state } = makePi({ tools, active: tools.map((t) => t.name) });
+test("assign：已安装资源仍可排除在工作流套餐之外", async () => {
+  const tools = [...coreTools(), ...pkgTools("pi-lens", ["lens_diagnostics"])];
+  const { pi, state } = makePi({ tools, active: tools.map(t => t.name) });
   m.default(pi);
-  await state.runFunction("assign npm:pi-lens plugin", makeCtx(state));
-  assert.ok(state.notices.some((n) => /已把 npm:pi-lens 指定到 plugin/.test(n.text)));
+  await state.runFunction("assign npm:pi-lens infra", makeCtx(state));
+  await state.runFunction("debug", makeCtx(state, { confirms: [true] }));
+  assert.ok(!state.active.includes("lens_diagnostics"));
 });
 
 /* ==================== not-installed 给下一步（2） ==================== */
@@ -354,7 +356,8 @@ test("off：通知说明「全局常开工具」并列出工具", async () => {
 
 test("off：清空 store.active 并写 null 墓碑", async () => {
   const { state, run } = offEnv();
-  await run("plugin", { confirms: [true] });
+  await run("debug", { confirms: [true] });
+  assert.equal(readStore().active?.workflow, "debug");
   await run("off");
   assert.equal(readStore().active, null);
   assert.equal(state.entries.at(-1).d.id, null);

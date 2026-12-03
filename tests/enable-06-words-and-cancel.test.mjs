@@ -235,7 +235,7 @@ test("拒绝新的装配提案：保留已启用的工作流、工具、会话�
   const { state, run } = env();
   await run("workflow", { selects: ["debug", "✓ 完成选择"] });
   const before = { tools: [...state.active], writes: state.setCalls.length, entries: state.entries.length };
-  await run("plugin", { confirms: [false] });
+  await run("research", { confirms: [false] });
   assert.deepEqual(state.active, before.tools);
   assert.equal(state.setCalls.length, before.writes);
   assert.equal(state.entries.length, before.entries);
@@ -250,16 +250,4 @@ test("工作流多选：选中后按 Esc，不用当前选择进行装配", asyn
   assert.equal(state.setCalls.length, 0);
   assert.equal(state.entries.length, 0);
   assert.match(noticeText(state), /已取消/);
-});
-
-test("菜单装配：在能力追问中取消，不装配、不去找技能", async () => {
-  const { state, run } = env();
-  const before = [...state.active];
-  await run("assemble", { selects: ["direct", "✓ 完成选择", "data", "✓ 完成选择"], confirms: [true] });
-  assert.ok(state.selectCalls.some(call => call.options.some(option => option.startsWith("✕ 取消"))), "必须真的到达追问阶段");
-  assert.deepEqual(state.active, before);
-  assert.equal(state.setCalls.length, 0);
-  assert.equal(state.entries.length, 0);
-  assert.equal(state.userMessages.length, 0);
-  assert.match(noticeText(state), /已取消装配/);
 });

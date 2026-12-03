@@ -25,36 +25,29 @@ const runSessionStart = (state, ctx = makeCtx(state)) => {
   finally { state.handlers.session_shutdown[0](); }
 };
 
-test("恢复：固定、组合、仅工作流、动态记录都重建真实装配，不重复计一次使用", () => {
-  const need = "写个爬虫";
-  const cases = [
-    [{ id: "plugin" }, "plugin", null],
-    [{ id: "workflow", workflow: "debug" }, "workflow", "debug"],
-    [{ id: "plugin+api" }, "plugin+api", null],
-    [{ id: "debug+research" }, "workflow", "debug+research"],
-    [{ id: "custom", custom: { need } }, "custom", null],
-    [{ id: "custom", custom: { need, packages: ["pi-lens"], skills: [] } }, "custom", null],
-  ];
-  for (const [last, id, workflow] of cases) {
+test("恢复：仍加载已确认的独立工作流，不重复计一次使用", () => {
+  const cases = [[{ id: "workflow", workflow: "debug" }, "debug"], [{ id: "debug+research" }, "debug+research"]];
+  for (const [last, workflow] of cases) {
     const { state } = envWithStore({ at: "2026-01-01T00:00:00.000Z", ...last });
     state.active = ["read"];
     runSessionStart(state);
     const saved = m.loadStore();
-    assert.equal(saved.active.id, id, JSON.stringify(last));
-    assert.equal(saved.active.workflow, workflow, JSON.stringify(last));
-    assert.ok(state.active.includes("bash"), `${last.id} 未恢复工具集`);
+    assert.equal(saved.active.id, "workflow");
+    assert.equal(saved.active.workflow, workflow);
+    assert.ok(state.active.includes("bash"));
     assert.deepEqual(saved.active.tools, state.active);
-    if (last.custom) assert.equal(saved.active.custom.need, need);
-    if (last.custom?.packages) assert.ok(state.active.includes("lens_diagnostics"));
-    assert.deepEqual(saved.usage, {}, `${last.id} 不重复增加使用次数`);
+    assert.deepEqual(saved.usage, {});
   }
 });
 
 test("恢复拒绝：未知组合、不同会话/目录、无效项目、分支 off 均不启用旧插件", () => {
   const here = process.env.PI_CODING_AGENT_DIR;
-  const pinned = { id: "plugin", sessionId: "A", cwd: here };
+  const pinned = { id: "workflow", workflow: "debug", sessionId: "A", cwd: here };
   const cases = [
-    ["未知场景", { id: "not-a-real-scene" }, null, here],
+    ["已退役的场景", { id: "plugin", workflow: "debug" }, null, here],
+    ["已退役的场景组合", { id: "debug+plugin", workflow: "debug" }, null, here],
+    ["旧动态预设", { id: "custom", custom: { need: "文档", packages: ["pi-lens"] } }, null, here],
+    ["旧分支的场景", pinned, "A", here, [{ type: "custom", customType: "function-scenario", data: { id: "plugin", workflow: "debug" } }]],
     ["其他会话", pinned, "B", here],
     ["其他目录", pinned, "A", path.join(here, "skills")],
     ["其他项目", { id: "project", custom: { root: path.join(here, "missing"), packages: [], skills: [] } }, null, here],

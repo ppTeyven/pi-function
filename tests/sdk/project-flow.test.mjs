@@ -22,11 +22,11 @@ function sdkEntry() {
 
 const projectText = "按访谈原文整理字幕，保留时间轴";
 const png = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIioAAAAASUVORK5CYII=" };
-const plan = { scenario: "docs", workflow: "direct", plugins: [], tools: [], skills: [], reason: "验证装配", gaps: ["字幕", "降噪", "时间轴", "校对"],
+const plan = { plugins: [], tools: [], skills: [], reason: "验证装配", gaps: ["字幕", "降噪", "时间轴", "校对"],
   progress: { stage: "准备", goal: "摘要不是原需求", done: [], openTasks: [], blockers: [], nextSteps: [], evidence: ["HANDOFF.md"] } };
 const text = content => typeof content === "string" ? content : (content || []).filter(p => p.type === "text").map(p => p.text).join("\n");
 
-test("real SDK: all bounded pages → final approval → separate read-only finder run → observed results for all gaps", { timeout: 30000 }, async t => {
+test("real SDK: request and evidence → direct proposal without catalog reads → approval → separate read-only gap search", { timeout: 30000 }, async t => {
   const entry = pathToFileURL(sdkEntry());
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-function-sdk-proof-"));
   const cwd = path.join(tmp, "work"), agentDir = path.join(tmp, "agent");
@@ -56,8 +56,8 @@ test("real SDK: all bounded pages → final approval → separate read-only find
   const { default: functionMenu } = await import("../../function-menu.js");
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
   const modelRuntime = await ModelRuntime.create({ credentials: AuthStorage.inMemory({}), modelsPath: path.join(tmp, "models.json"), modelsStorePath: path.join(tmp, "models-store.json"), allowModelNetwork: false });
-  const trace = [], pages = [], requests = [], receipts = [], errors = [], notices = [];
-  let mode, turns = 0, inGap = 0, confirmed = 0, ordinaryImages, projectImages;
+  const trace = [], requests = [], receipts = [], errors = [], notices = [], projectCalls = [];
+  let mode, turns = 0, inGap = 0, confirmed = 0, ordinaryImages, projectImages, projectPrompt;
   const provider = "offline-function-fixture", cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const observation = pi => {
     pi.on("before_agent_start", e => { mode = e.messageType === "custom" ? e.message.customType : "ordinary"; trace.push(`start:${mode}`); });
@@ -72,13 +72,11 @@ test("real SDK: all bounded pages → final approval → separate read-only find
       let call;
       if (mode === "function-project-analysis") {
         projectImages ??= imageCount;
-        if (!pages.length && !last) call = ["suggest_scenario", {}];
-        else if (last?.toolName === "suggest_scenario") {
-          const body = text(last.content), match = /目录 (\d+)\/(\d+)；nextPage=(\d+|null)/.exec(body);
-          if (!match || last.isError || Buffer.byteLength(body) > 4096) throw new Error("Unusable provider-visible catalog page");
-          pages.push(Number(match[1]));
-          call = match[3] === "null" ? ["assemble_scenario", plan] : ["suggest_scenario", { page: Number(match[3]) }];
-        } else if (last?.toolName === "assemble_scenario") receipts.push(text(last.content));
+        if (!last) {
+          projectPrompt = context.messages.map(m => text(m.content)).find(t => t.includes("已装能力简表（") && t.includes("项目证据：") && t.includes(projectText));
+          call = ["assemble_scenario", plan];
+          projectCalls.push(call[0]);
+        } else if (last?.toolName === "assemble_scenario" && !last.isError) receipts.push(text(last.content));
       } else if (mode === "function-gap-search") {
         const step = inGap++;
         if (step === 0) {
@@ -130,7 +128,10 @@ test("real SDK: all bounded pages → final approval → separate read-only find
   await session.prompt(`/function “${projectText}”`, { images: [png], source: "rpc" });
   await session.waitForIdle();
   assert.deepEqual(errors, []); assert.equal(projectImages, 1); assert.equal(confirmed, 1);
-  assert.ok(pages.length > 1); assert.deepEqual(pages, pages.map((_, i) => i + 1));
+  assert.deepEqual(projectCalls, ["assemble_scenario"]);
+  assert.match(projectPrompt, /HANDOFF\.md.*核对字幕🎞️/);
+  assert.match(projectPrompt, /已装能力简表.*find-skill-skillhub/);
+  assert.doesNotMatch(projectPrompt, /nextPage|manualPreset/);
   assert.deepEqual(trace.slice(-4), ["start:function-project-analysis", "settled:function-project-analysis", "start:function-gap-search", "settled:function-gap-search"]);
   assert.ok(receipts.some(x => x.includes("用户已确认，清单已应用")));
   assert.ok(receipts.some(x => x.includes("Finder guide fixture: find-skills")));

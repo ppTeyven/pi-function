@@ -24,20 +24,19 @@ function assertToolChange(before, after, change, tools, label) {
   assert.ok(!set.has("other_a"), `${label}: 意外启用了无关工具`);
 }
 
-test("公共装配入口：所有固定场景 × 工作流均保留核心工具并回报真实变更", async () => {
+test("模型装配：未选资源时任何工作流都不补套餐，并回报真实变更", async () => {
   const { pi, state, tools } = makeEnv();
   const assemble = state.registeredTools.find(t => t.name === "assemble_scenario");
-  for (const scene of m.SCENARIOS) for (const wf of m.WORKFLOWS) {
-    const pair = `${scene.id} × ${wf.id}`;
+  for (const { id: workflow } of m.WORKFLOWS) {
+    state.active = tools.map(t => t.name);
     const before = [...pi.getActiveTools()];
-    const result = await assemble.execute(pair, modelPlan({ scenario: scene.id, workflow: wf.id }), undefined, undefined, { ...makeCtx(state, { confirms: [true] }), cwd: process.env.PI_CODING_AGENT_DIR });
-    assert.ok(!result.isError, `${pair}: ${result.content[0].text}`);
-    assert.equal(result.details.id, scene.id, pair);
-    assert.equal(result.details.workflow, wf.id, pair);
+    const result = await assemble.execute(workflow, modelPlan({ workflow }), undefined, undefined, { ...makeCtx(state, { confirms: [true] }), cwd: process.env.PI_CODING_AGENT_DIR });
+    assert.ok(!result.isError, `${workflow}: ${result.content[0].text}`);
+    assert.equal(result.details.workflow, workflow);
     const after = pi.getActiveTools();
-    assertToolChange(before, after, result.details, tools, pair);
-    assert.deepEqual(after, coreTools().map(t => t.name), `${pair}: 不得自动追加能力`);
-    assert.deepEqual(state.entries.at(-1).d.tools, after, pair);
+    assertToolChange(before, after, result.details, tools, workflow);
+    assert.deepEqual(after, coreTools().map(t => t.name), `${workflow}: 不得自动追加能力`);
+    assert.deepEqual(state.entries.at(-1).d.tools, after);
   }
 });
 

@@ -16,7 +16,7 @@ function env() {
   return { pi, state, invoke, active };
 }
 
-const complete = (over = {}) => modelPlan({ scenario: "plugin+docs", workflow: "debug+research", plugins: ["npm:pi-lens"], tools: ["lens_diagnostics"], skills: ["proof"], ...over });
+const complete = (over = {}) => modelPlan({ workflow: "debug+research", plugins: ["npm:pi-lens"], tools: ["lens_diagnostics"], skills: ["proof"], ...over });
 
 test("直接模型提案：只应用明确选择的单个工具，记录真实差集，绝不补选同插件其它工具", async () => {
   const { state, invoke, active } = env();
@@ -41,9 +41,9 @@ test("直接模型提案：只应用明确选择的单个工具，记录真实�
   assert.match(result.content[0].text, /会话技能（1 个）：proof/);
 });
 
-test("明确空清单有效：即使场景或工作流有插件套餐，也不得自动增加能力", async () => {
+test("明确空清单有效：即使工作流有插件套餐，也不得自动增加能力", async () => {
   const { state, invoke } = env();
-  const approved = await invoke(modelPlan({ scenario: "plugin", workflow: "debug" }));
+  const approved = await invoke(modelPlan({ workflow: "debug" }));
   assert.ok(!approved.isError, approved.content[0].text);
   assert.deepEqual(state.active, coreTools().map(t => t.name));
   assert.deepEqual(m.loadStore().active.custom.plan.skills, []);
@@ -55,10 +55,10 @@ test("错误的模型 ID、越界或不完整的提案不能打开确认或改�
   ctx.ui.confirm = async () => assert.fail("无效清单不得确认");
   for (const [input, msg] of [
     [complete({ standalone: undefined }), /没有已绑定的项目回合/],
-    [{ standalone: true, scenario: "plugin" }, /工作流/],
-    [complete({ scenario: "not-a-scene" }), /未知场景/],
+    [{ standalone: true }, /插件/],
+    [complete({ scenario: "plugin" }), /不选场景/],
     [complete({ workflow: "nope" }), /未知工作流/],
-    [complete({ scenario: "plugin+docs+api+report" }), /最多 3/],
+    [complete({ workflow: "direct+debug+research+phased" }), /最多 3/],
     [complete({ plugins: ["npm:ghost"] }), /插件不可用/],
     [complete({ tools: ["nonexistent"] }), /工具不可用/],
     [complete({ skills: ["fake"] }), /技能不可用/],
