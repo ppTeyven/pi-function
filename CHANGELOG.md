@@ -4,6 +4,7 @@
 
 - `/function "request"` and `/function resume` now run read-only Find Skills discovery for each required capability before checking local resources and asking for approval. The confirmation shows installed coverage, relevant external candidates, and what is unverified or still missing. It never installs a candidate or trims capacity to fit a five-item limit.
 - Keep the bound `/function` model's Find Skills receipt readable before confirmation when Context Mode folds its transcript copy. Other tools and ordinary turns keep their existing permissions and folding behavior.
+- Each project loadout separates model-judged retention of already enabled, general-purpose skills and plugins from task-specific choices. Confirmation shows the reasons; retention does not turn on inactive tools or override exclusions.
 
 - Send the complete `/function` project request as a normal user message. The sidebar can use the actual first message instead of `(no messages)`. The evidence card remains a preview, and cancelling keeps the sent message without refilling the composer or applying changes.
 - Explain which prerequisite stopped a project request instead of reporting one combined model/tool/session error.

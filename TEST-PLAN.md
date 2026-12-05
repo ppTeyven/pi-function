@@ -48,6 +48,11 @@
 - 原版负例：用本机 Context Mode 2.2.2 和真实 Pi SDK，三组各三次查询得到 6,495 B；会话保存 `ctx_search` 索引，下一次模型调用也只收到索引，开不了确认。新版同一回归通过：模型拿到全部组、状态、候选描述和本机简表，普通对话仍使用折叠的历史。`npm test` 482/482，`npm run test:sdk` 1/1；真实折叠插件 1/1（`PI_FUNCTION_TEST_CONTEXT_MODE` 指向安装包 `pi/index.js`；Windows 另设 `PI_FUNCTION_TEST_ARTIFACTS` 为临时目录，Node 退出后可回收其中的 SQLite 证据）。
 - 隔离 Pi Web + Edge 读取已安装补丁，实际加载 Context Mode、SkillHub 官方接口真实直连。需求入口和 `resume` 各 3×3 条；会话文件中仍有两个折叠索引，但测试模型各收到完整的 6,034 B 回执并打开确认框，未调用 `ctx_search`。第一轮确认，第二轮取消，未安装或执行候选。截图与 JSON：`%TEMP%/pi-function-receipt-fix.NUv5pf/02-installed-receipt.*`。这是工具回执集成验证，未运行正式发布模型门禁。
 
+### 未发布：逐轮保留通用能力
+
+- `npm test` 484/484，`npm run test:sdk` 1/1，加载真实 Context Mode 1/1。按需与 `resume` 均验证：模型提交独立的通用保留理由；缺声明、实际清单遗漏、仅新启用或显式排除的资源不能伪装成已保留。下一轮重新判断，不继承固定名单。
+- 隔离 Pi Web + Edge 用测试模型提交并确认，实际工具列表保留项目通用插件工具与 Skill、停用无关专项工具、没开启未启用的工具；`resume` 重新判断，取消不改配置。截图与工具差集：`%TEMP%/pi-function-general.LYxFFq/`。这是会话装配验收，不是对不同真实模型的通用能力判断准确率评测，也不替代正式发布门禁。
+
 以下保留 v3.1.0 及此前的历史发布记录与验收口径。
 
 依据：`@clawhub_aiweline/qa`（分层验证 + 风险驱动 + 门禁/证据）与 `@org-b6kzcl68/testcase-generator`（等价类/边界值/判定表/场景法/状态转换 + 覆盖缺口审核）。

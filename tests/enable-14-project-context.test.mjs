@@ -230,6 +230,80 @@ test("两种入口按完整模型提案确认启停，取消时不保存也不�
   }
 });
 
+test("每轮由模型区分通用和专项，确认后通用保留、无关专项停用", async t => {
+  for (const cmd of ["写一本操作手册", "resume"]) {
+    const env = fixture(t), ctx = env.ctx();
+    const prompt = await openRequest(env, cmd, ctx);
+    const brief = factsIn(prompt, "当前已启用资源（只列事实，不预判通用）：");
+    assert.ok(brief.plugins.items.some(([id]) => id === "npm:pi-lens"));
+    assert.ok(brief.skills.items.some(([id]) => id === "pi-lens-lsp-navigation"));
+    const retainGeneral = [
+      { id: "npm:pi-lens", reason: "代码、文档和自动化任务都可能需要独立核对源文件" },
+      { id: "skill:pi-lens-lsp-navigation", reason: "同一套定位与验证方法可用于不同项目" },
+    ];
+    const retainedPlan = { ...docsPlan(), retainGeneral, plugins: ["npm:manual-kit", "npm:pi-lens"],
+      tools: ["manual_render", "lens_diagnostics"], skills: ["guide-writing", "pi-lens-lsp-navigation"] };
+    let confirmations = 0;
+    ctx.ui.confirm = async (_title, body) => {
+      confirmations++;
+      assert.match(body, /跨任务通用保留/);
+      assert.match(body, /npm:pi-lens.*独立核对源文件/);
+      assert.match(body, /本轮专项插件：npm:manual-kit/);
+      assert.match(body, /工具将停用：manual_upload/);
+      assert.doesNotMatch(body, /工具将停用：.*lens_diagnostics|会话技能将停用：.*pi-lens-lsp-navigation/);
+      assert.deepEqual(env.state.active, env.active, "未确认前不改变工具");
+      return true;
+    };
+    for (const invalid of [
+      { ...retainedPlan, retainGeneral: undefined },
+      { ...retainedPlan, tools: ["manual_render"] },
+      { ...retainedPlan, skills: ["guide-writing"] },
+      { ...retainedPlan, retainGeneral: [{ id: "npm:manual-kit", reason: "旧工具将被停用，不能用新启用的工具冒充保留" }] },
+      { ...retainedPlan, retainGeneral: [{ id: "skill:external-candidate", reason: "非本机资源" }] },
+    ]) assert.equal((await env.tool("assemble_scenario", invalid, ctx)).isError, true);
+    assert.equal(confirmations, 0);
+    const result = await env.tool("assemble_scenario", retainedPlan, ctx);
+    assert.equal(result.details.status, "applied");
+    assert.equal(confirmations, 1);
+    assert.match(env.state.messages.findLast(m => m.customType === "function-assembled").content, /跨任务通用保留/);
+    assert.ok(env.state.active.includes("lens_diagnostics"));
+    assert.ok(!env.state.active.includes("manual_upload"));
+    await env.state.handlers.agent_settled[0]({}, ctx);
+    const normal = { systemPrompt: "base", systemPromptOptions: { skills: env.commands.map(c => ({ name: c.name.slice(6) })) } };
+    await env.state.handlers.before_agent_start[0](normal, ctx);
+    assert.deepEqual(normal.systemPromptOptions.skills.map(s => s.name), ["pi-lens-lsp-navigation", "guide-writing"]);
+    // A later model can make a different determination: there is no permanent allow-list.
+    ctx.ui.confirm = async () => true;
+    await openRequest(env, cmd, ctx);
+    const updated = await env.tool("assemble_scenario", docsPlan(), ctx);
+    assert.equal(updated.details.status, "applied");
+    assert.ok(!env.state.active.includes("lens_diagnostics"));
+    assert.ok(updated.details.disabledSkills.includes("pi-lens-lsp-navigation"));
+    await env.state.handlers.agent_settled[0]({}, ctx);
+    await openRequest(env, cmd, ctx);
+    assert.match((await env.tool("assemble_scenario", retainedPlan, ctx)).content[0].text, /retainGeneral 只能列.*已启用/, "不能借保留恢复上轮停用的资源");
+  }
+});
+
+test("显式排除项不进入通用候选，且不能用通用标签绕过排除", async t => {
+  const env = fixture(t), ctx = env.ctx();
+  const ids = ["npm:pi-lens", "skill:pi-lens-lsp-navigation"];
+  let confirmations = 0;
+  ctx.ui.confirm = async () => { confirmations++; return false; };
+  try {
+    for (const id of ids) await env.run(`assign ${id} none`, ctx);
+    const prompt = await openRequest(env, "resume", ctx);
+    const brief = factsIn(prompt, "当前已启用资源（只列事实，不预判通用）：");
+    assert.ok(!brief.plugins.items.some(([id]) => id === ids[0]));
+    assert.ok(!brief.skills.items.some(([id]) => `skill:${id}` === ids[1]));
+    const plan = { ...docsPlan(), plugins: [ids[0]], tools: ["lens_diagnostics"], skills: ["pi-lens-lsp-navigation"],
+      retainGeneral: ids.map(id => ({ id, reason: "不能因通用而覆盖排除设置" })) };
+    assert.equal((await env.tool("assemble_scenario", plan, ctx)).isError, true);
+    assert.equal(confirmations, 0);
+    assert.deepEqual(env.state.active, env.active);
+  } finally { for (const id of ids) await env.run(`assign ${id} auto`, ctx); }
+});
+
 test("有数百项工具也能直接提交需求清单，不选预设且不用翻目录", async t => {
   const env = fixture(t), ctx = env.ctx({ confirms: [true] });
   fs.appendFileSync(path.join(env.cwd, "HANDOFF.md"), "长文档中的验收证据📷\n".repeat(300));

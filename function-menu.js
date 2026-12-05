@@ -3806,10 +3806,24 @@ function inventoryBrief({ plugins, skills, tools }, budget = 4096) {
   };
 }
 
+function activeCapabilityFacts(inventory) {
+  const skills = inventory.skills.filter(s => s.active && !s.excluded);
+  const tools = inventory.tools.filter(t => t.owner && t.active && t.selectable);
+  const owners = new Set([...skills, ...tools].map(row => row.owner));
+  return { skills, tools, plugins: inventory.plugins.filter(p => !p.excluded && owners.has(p.id)) };
+}
+
+function activeCapabilityBrief(inventory) {
+  const { plugins, skills } = activeCapabilityFacts(inventory);
+  const row = ({ id, description }) => [id, shortDesc(description, 72)];
+  return { plugins: boundedFacts(plugins.map(row), 1700), skills: boundedFacts(skills.map(row), 2300) };
+}
+
 function inspectInventory(inventory, { ids, query, kind }, budget) {
   // Literal lookup only. The model, not the host, determines which abilities a request needs.
+  const activePlugins = !kind || kind === "plugin" ? new Set(activeCapabilityFacts(inventory).plugins.map(p => p.id)) : null;
   const rows = [
-    ...(!kind || kind === "plugin" ? inventory.plugins.map(({ id, description, excluded }) => ({ kind: "plugin", id, description, excluded })) : []),
+    ...(activePlugins ? inventory.plugins.map(({ id, description, excluded }) => ({ kind: "plugin", id, description, excluded, active: activePlugins.has(id) })) : []),
     ...(!kind || kind === "skill" ? inventory.skills.map(row => ({ kind: "skill", ...row })) : []),
     ...(!kind || kind === "tool" ? inventory.tools.map(({ name, ...row }) => ({ kind: "tool", id: name, ...row })) : []),
   ];
@@ -3856,6 +3870,25 @@ function normalizeModelPlan(input, inventory, needsProgress) {
     for (const key of ["done", "openTasks", "blockers", "nextSteps", "evidence"]) progress[key] = planList(p[key], MODEL_PLAN_LIMITS.notes, key);
   }
   return { workflow: workflowIds.join("+"), plugins, tools, skills, reason, gaps, ...(progress ? { progress } : {}) };
+}
+
+function checkGeneralRetention(rows, inventory, plan, next, required) {
+  if (!required && rows === undefined) return [];
+  if (!Array.isArray(rows) || rows.length > MODEL_PLAN_LIMITS.plugins + MODEL_PLAN_LIMITS.skills
+    || new Set(rows.map(row => row?.id)).size !== rows.length) {
+    throw new Error("必须在 retainGeneral 列出本轮判断应保留的通用资源和理由，不能重复；没有传 []。");
+  }
+  const active = activeCapabilityFacts(inventory);
+  const keptSkills = active.skills.filter(s => plan.skills.includes(s.id));
+  const keptOwners = new Set([...keptSkills, ...active.tools.filter(t => next.includes(t.name))].map(row => row.owner));
+  const retainable = new Set([
+    ...keptSkills.map(s => `skill:${s.id}`),
+    ...active.plugins.filter(p => plan.plugins.includes(p.id) && keptOwners.has(p.id)).map(p => p.id),
+  ]);
+  return rows.map(row => {
+    if (!retainable.has(row?.id)) throw new Error("retainGeneral 只能列本轮实际保留的已启用 Skill 或插件；插件至少保留一个原有工具或 Skill，不能用新启用能力代替。");
+    return { id: row.id, reason: planText(row.reason, `「${row.id}」的跨任务保留理由`) };
+  });
 }
 
 function compareDiscoveryCoverage(rows, groups, plan, next) {
@@ -4256,7 +4289,8 @@ export default function functionMenu(pi) {
     if (signal?.aborted || boundProjectRequest(ctx) !== request) return toolReply("Find Skills 已取消或请求已失效，未装配。", {}, true);
     discovery.groups = groups;
     // Keep the authoritative receipt in this request; a tool_result hook can fold the transcript copy.
-    const result = { groups, installed: inventoryBrief(modelInventory(ctx), 2400) };
+    const current = modelInventory(ctx);
+    const result = { groups, installed: inventoryBrief(current, 2400), activeResources: activeCapabilityBrief(current) };
     const text = JSON.stringify(result);
     discovery.receipt = { toolCallId, text };
     return toolReply(text, result);
@@ -4289,6 +4323,11 @@ export default function functionMenu(pi) {
     const plan = normalizeModelPlan(params, inventory, Boolean(request));
     const before = [...pi.getActiveTools()];
     const next = targetTools(plan, inventory);
+    const retainGeneral = checkGeneralRetention(params.retainGeneral, inventory, plan, next, Boolean(request));
+    const retainedIds = new Set(retainGeneral.map(row => row.id));
+    const showsGeneral = Boolean(request) || params.retainGeneral !== undefined;
+    const retentionLines = showsGeneral ? ["### 跨任务通用保留（本轮模型判断）", ...(retainGeneral.length
+      ? retainGeneral.map(row => `- \`${row.id}\`：${row.reason}`) : ["- 本轮没有单独标记通用保留项；宿主默认权限不变。"]), ""] : [];
     const groups = request?.discovery.groups;
     const coverage = groups ? compareDiscoveryCoverage(params.coverage, groups, plan, next) : [];
     plan.gaps = planList(uniq([...plan.gaps, ...coverage.map(row => row.gap).filter(Boolean)]), MODEL_PLAN_LIMITS.notes, "汇总缺口");
@@ -4302,6 +4341,7 @@ export default function functionMenu(pi) {
     const localGaps = plan.gaps.length ? listText(plan.gaps) : "暂无已确认项（不等于没有漏项）";
     const proposal = [
       `## 模型装配提案：${title}`,
+      ...retentionLines,
       ...(request ? [...discoveryLines(request.discovery), ""] : []),
       ...(coverage.length ? ["### 逐项覆盖核对", ...coverage.flatMap(row => [
         `- ${row.capability}｜本机：${listText(row.resources)}；依据：${row.evidence}`,
@@ -4316,7 +4356,9 @@ export default function functionMenu(pi) {
       ] : []),
       `工作流步骤：${workflow.steps.join(" → ")}`,
       `检查点：${workflow.checkpoint}`, `完成标准：${workflow.doneWhen}`,
-      `保留或启用的插件：${listText(plan.plugins)}`, `保留或启用的会话技能：${listText(plan.skills)}`,
+      ...(showsGeneral ? [`本轮专项插件：${listText(plan.plugins.filter(id => !retainedIds.has(id)))}`,
+        `本轮专项 Skill：${listText(plan.skills.filter(id => !retainedIds.has(`skill:${id}`)))}`] : [
+        `保留或启用的插件：${listText(plan.plugins)}`, `保留或启用的会话技能：${listText(plan.skills)}`]),
       `工具将新增启用：${listText(enabled)}`, `保留的可选工具：${listText(plan.tools.filter(t => before.includes(t)))}`,
       ...reductionLines(reduction, true), `模型指出的本机缺口：${localGaps}`,
       "确认后仅调整本会话组合，不执行项目任务、不卸载插件。",
@@ -4324,10 +4366,11 @@ export default function functionMenu(pi) {
     if (request) request.submitted = true;
     approvalPending = true;
     try {
-      pi.sendMessage({ customType: "function-proposal", content: proposal, details: { plan, ...(groups ? { coverage } : {}) }, display: true }, { triggerTurn: false });
+      const planDetails = { plan, ...(showsGeneral ? { retainGeneral } : {}) };
+      pi.sendMessage({ customType: "function-proposal", content: proposal, details: { ...planDetails, ...(groups ? { coverage } : {}) }, display: true }, { triggerTurn: false });
       if (!await ctx.ui.confirm(`装配「${title}」？`, proposal)) {
         cancelNotice(ctx, request);
-        return toolReply("用户拒绝，未改动；不要在本轮重试。", { status: "declined", cancelled: true, plan });
+        return toolReply("用户拒绝，未改动；不要在本轮重试。", { status: "declined", cancelled: true, ...planDetails });
       }
       if (signal?.aborted || commandEpoch !== epoch || workspaceCwd(ctx) !== cwd
         || (ctx?.sessionManager?.getSessionId?.() ?? null) !== sessionId
@@ -4344,6 +4387,7 @@ export default function functionMenu(pi) {
       pi.appendEntry("function-scenario", { id: scenario.id, workflow: workflow.id, at: nowIso(), tools: actual, custom, by: "model" });
       const result = [
         `## 已装配：${title}`, `最终回执：用户已确认，清单已应用；不再等待确认。检索：${searchStatus}。`, `当前 ${actual.length} 个工具可用（新增 ${enabled.length}，停用 ${reduction.disabled.length}）`,
+        ...retentionLines,
         `插件：${listText(plan.plugins)}`,
         ...inventory.plugins.filter(p => plan.plugins.includes(p.id)).map(p => `- \`${p.id}\`：${p.tools.filter(name => actual.includes(name)).length} 个活动工具${p.description ? `；${p.description}` : ""}`),
         `会话技能（${plan.skills.length} 个）：${listText(plan.skills)}`,
@@ -4353,7 +4397,7 @@ export default function functionMenu(pi) {
       ].join("\n");
       pi.sendMessage({ customType: "function-assembled", content: result, display: true }, { triggerTurn: false });
       const receipt = Buffer.byteLength(result) < 3600 ? result : `最终回执：用户已确认，清单已应用（${actual.length} 个工具）。检索：${searchStatus}。完整差集见装配回执。`;
-      return toolReply(receipt, { status: "applied", searchStatus, id: scenario.id, workflow: workflow.id, tools: actual, enabled, ...reduction, plan });
+      return toolReply(receipt, { status: "applied", searchStatus, id: scenario.id, workflow: workflow.id, tools: actual, enabled, ...reduction, ...planDetails });
     } finally {
       approvalPending = false;
     }
@@ -4411,17 +4455,22 @@ export default function functionMenu(pi) {
       "已知实际资源 ID 时可直接提交；只有需要核对某项能力的名称、用途或归属时，才按具体关键词或 ID 调用 suggest_scenario。简表可能未列全；不需要翻完整目录，不猜资源 ID，不用本地推荐。",
       "区分装配与执行。主要交付物与核心能力可确定时，即使原文、数据、时间地点或附件格式未到，也先提交能确定的最小装配；把未取得的材料列为执行前阻塞，不猜内容，不提前启用待定的读取或格式能力。",
       "核心清单指能直接完成已明确交付物的能力，不包括单纯追问或规划。主要目标、核心能力或必要授权未定，且连共同的核心清单都无法判断时，只用普通回复问一个会改变装配的问题；不调用 assemble_scenario，不为提问启用 ask，也不改变已有工具。",
-      "覆盖优先于精简。按实际验收逐项列全关键工作，保留每项所需的具体 Skill、插件和工具；一个交付可由多项资源协作。只去无关和确实重复项，不因清单短而漏项，不用核心读写工具泛泛替代专项能力。核对清单能产出交付物，不要只配浏览器、测试、调研或评审等辅助能力。",
+      "覆盖优先于精简。按实际验收逐项列全关键工作，保留每项所需的具体 Skill、插件和工具；一个交付可由多项资源协作。只去无关和确实重复的专项，不因清单短而漏项，不用核心读写工具泛泛替代专项能力。核对清单能产出交付物，不要只配浏览器、测试、调研或评审等辅助能力。",
+      "每轮另做一次跨任务核对：检查 activeResources（当前已启用资源），保留在多种无关任务中都明显有用的通用 Skill 和插件，即便本轮交付用不到；要能说出不同用途，不能只看名称、常装、全局来源，别把专项全标为通用。当前需求覆盖仍单独核对，通用项不能拿来凑完成度。",
+      "retainGeneral 列每个通用保留项 {id,reason}（一项一条；技能用 skill:<ID>，插件用 npm:/local: ID；确实没有就 []）。相同项同时列入完整 plugins、skills、tools 清单；插件至少明确保留一项原有工具或 Skill，按需核对已启用工具。只判本轮，不沿用固定名单。用户明示禁用与宿主限制优先；不要借保留通用来开启资源或更改权限。简表不是全量，不能凭漏列就断定无用。",
       "用户明确排除的操作也是装配边界：只给被授权的交付配能力。若只要预演、校验、模拟或只读审查，所预演或检查的发布、发送、部署、写入等操作是背景；不选用于实际执行这些操作的资源，也不把它们列为缺口。用相应的实现、只读核对或测试资源，不把‘暂时不用’当作启用理由。",
       "要交付或修改可运行的软件、脚本或扩展时，保留已装的代码理解、开发或静态检查能力；即使没有源码，也不得把用户要验收的可运行功能降成只写文档或规则。操作界面本身承载用户的多步业务流程时，还要覆盖界面与交互设计，不等于只在浏览器验收。明确只交内容、版式或方案时，不额外配实现能力。",
       "按用户验收的产物区分表达与结构：可供决策的书面分析、风险说明或新稿需要写作能力，‘不润色’不等于不需要组织与表达。指南、教程、课程等需要可循结构的交付，要覆盖文档与教程能力；课程的学习进阶、练习与考核不能只配通用写作，也不等于要做幻灯片。记录或教授已有规则不等于重新设计业务流程。",
       "交付可复算分析或可编辑的结构化数据成果时，保留能处理数据和计算的已装能力，不因未见文件格式同名工具就排除；不声称通用能力已支持特定格式。",
       "gaps 只列定向核对后本机确实没有而交付又需要的具体能力。已有能力能覆盖实质工作的一部分就先选它，把剩余的专门缺口单独写出；缺素材或缺授权不是能力缺口。外部候选不等于已经补上缺口。",
-      "2. 核心装配能确定时，调用 assemble_scenario，提交进度与完整的 plugins、tools、skills。依据简述每项所选能力支撑哪部分实际交付；只有核对后确实没有应选专项能力时才提交空清单。不选的会停用，核心和装配工具保持原状。宿主已绑定项目回合；不要标为独立装配。用户确认才生效。",
+      "2. 核心装配能确定时，调用 assemble_scenario，提交进度、retainGeneral 和包含专项及通用保留项的完整 plugins、tools、skills。依据简述专项能力支撑哪部分实际交付；只有核对后没有应选项时才提交空清单。未列出的可选资源会停用，宿主常驻和装配工具保持原状。宿主已绑定项目回合；不要标为独立装配。用户确认才生效。",
       `默认直接执行，不用选择工作流。仅任务有明确流程要求时可填写 workflow：${WORKFLOWS.map(w => `${w.id}（${w.title}）`).join("、")}；不覆盖用户明确指定的流程。`,
       "3. 以 assemble_scenario 的最终回执为准：已装配＝用户已确认且已应用，不要再说等待确认。用户取消就停止，不要重试或执行任务。",
       `项目证据：${JSON.stringify(evidenceForModel(project))}`,
-      ...(discovery.unavailable ? [`已装能力简表（optionalTools 行：[名称,所属插件,已启用]；total 为实际条目数）：${JSON.stringify(inventoryBrief(inventory))}`] : []),
+      ...(discovery.unavailable ? [
+        `已装能力简表（optionalTools 行：[名称,所属插件,已启用]；total 为实际条目数）：${JSON.stringify(inventoryBrief(inventory))}`,
+        `当前已启用资源（只列事实，不预判通用）：${JSON.stringify(activeCapabilityBrief(inventory))}`,
+      ] : []),
     ].join("\n");
     const request = { project, need, draft, hasImages, images, report, ask, discovery, sessionId, cwd: project.cwd, epoch: commandEpoch };
     projectRequest = request;
@@ -4743,7 +4792,9 @@ export default function functionMenu(pi) {
       plugins: stringListSchema(MODEL_PLAN_LIMITS.plugins, "完整保留或启用的插件 ID（npm: 或 local:），没有用 []"),
       tools: stringListSchema(MODEL_PLAN_LIMITS.tools, "完整保留或启用的可选工具名；protected 不填，没列的可选工具会停用"),
       skills: stringListSchema(MODEL_PLAN_LIMITS.skills, "完整启用的会话技能 ID（不带 skill:），没有用 []"),
-      reason: { type: "string", description: "依据，说明为什么保留这些能力、其它能力为何此阶段不需要" },
+      retainGeneral: { ...arraySchema(objectSchema({ id: boundedTextSchema(180), reason: boundedTextSchema(MODEL_PLAN_LIMITS.noteChars) }),
+        MODEL_PLAN_LIMITS.plugins + MODEL_PLAN_LIMITS.skills), description: "项目回合必填。每轮判断并说明哪些已启用的 Skill（skill:ID）或插件（npm:/local: ID）应跨任务保留，同步列入完整清单。不自动加开工具；没有传 []。" },
+      reason: { type: "string", description: "依据，说明本轮专项支撑哪部分实际交付" },
       gaps: stringListSchema(MODEL_PLAN_LIMITS.notes, "额外的能力缺口，没有用 []；无需重复 coverage 中的缺口"),
       coverage: { ...arraySchema(objectSchema({ capability: boundedTextSchema(96),
         resources: arraySchema(boundedTextSchema(180), 20), evidence: boundedTextSchema(MODEL_PLAN_LIMITS.noteChars),

@@ -62,7 +62,7 @@ export const coreTools = () =>
 export const pkgTools = (pkg, names, file) => names.map((n) => tool(n, npmInfo(pkg, file)));
 
 export const modelAssemblyTools = () => ["suggest_scenario", "assemble_scenario"].map(name => tool(name, localInfo()));
-export const modelPlan = (over = {}) => ({ standalone: true, plugins: [], tools: [], skills: [], reason: "仅保留当前阶段所需能力", gaps: [], ...over });
+export const modelPlan = (over = {}) => ({ standalone: true, plugins: [], tools: [], skills: [], reason: "仅保留当前阶段所需能力", gaps: [], ...(over.progress && { retainGeneral: [] }), ...over });
 
 /* -------------------------------- mock pi -------------------------------- */
 export function makePi({ tools = [], commands = [], active = null, settings = {} } = {}) {

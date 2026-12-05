@@ -29,7 +29,8 @@ const capabilities = [
   { capability: "音频降噪", queries: [query("skillhub", "noise reduction"), query("skills.sh", "audio cleanup"), query("skillhub", "audio filter")] },
   { capability: "人工校对", queries: [query("skills.sh", "proofread"), query("skillhub", "caption quality"), query("skillhub", "caption review")] },
 ];
-const plan = { plugins: [], tools: [], skills: [], reason: "验证装配", gaps: [],
+const plan = { plugins: [], tools: [], skills: ["find-skill-skillhub"], reason: "验证装配", gaps: [],
+  retainGeneral: [{ id: "skill:find-skill-skillhub", reason: "可供视频、文档等无关任务分别查找缺失技能" }],
   coverage: capabilities.map(({ capability }, i) => ({ capability, resources: [], evidence: "本机没有经核实的专项资源", gap: `待补：${capability}`,
     candidates: i === 0 ? [{ id: "demo/docs/captions", fit: "目录介绍字幕，未验证校时示例" }, { id: "pi-timeline", fit: "目录介绍时间轴，未验证兼容性" }] : [] })),
   progress: { stage: "准备", goal: "摘要不是原需求", done: [], openTasks: [], blockers: [], nextSteps: [], evidence: ["HANDOFF.md"] } };
@@ -169,7 +170,7 @@ test("real SDK: a folded Find Skills receipt reaches the proposal model in the s
   assert.ok(modelLookup?.startsWith("{") && !modelLookup.includes("ctx_search("),
     `the next model received only a folded pointer: ${(modelLookup || "").slice(0, 350)}`);
   assert.ok(Buffer.byteLength(modelLookup) > foldAt);
-  const { groups, installed } = JSON.parse(modelLookup);
+  const { groups, installed, activeResources } = JSON.parse(modelLookup);
   assert.deepEqual(groups.map(g => g.capability), capabilities.map(g => g.capability));
   assert.deepEqual(groups.map(g => g.attempts.map(a => a.status)), [
     ["candidates", "candidates", "candidates"], ["empty", "candidates", "candidates"], ["error", "candidates", "empty"],
@@ -177,6 +178,7 @@ test("real SDK: a folded Find Skills receipt reaches the proposal model in the s
   assert.deepEqual(groups.map(g => g.attempts.flatMap(a => a.candidates || []).length), [6, 5, 3]);
   assert.ok(groups.at(-1).attempts[1].candidates.at(-1).description.includes("逐项复查"));
   assert.ok(installed.skills.items.includes("find-skill-skillhub"));
+  assert.ok(activeResources.skills.items.some(([id]) => id === "find-skill-skillhub"));
   assert.deepEqual(errors, []); assert.equal(projectImages, 1); assert.equal(confirmed, 1);
   assert.deepEqual(projectCalls, ["assemble_scenario", "suggest_scenario", "assemble_scenario"]);
   assert.match(projectPrompt, /HANDOFF\.md.*核对字幕🎞️/);
@@ -189,10 +191,10 @@ test("real SDK: a folded Find Skills receipt reaches the proposal model in the s
   const proposal = sm.getBranch().findLast(e => e.customType === "function-proposal");
   assert.equal(proposal?.display, true);
   assert.equal(proposal.content, preview);
-  for (const fact of ["字幕对时", "音频降噪", "人工校对", "https://skills.sh/demo/docs/captions", "无命中", "https://www.npmjs.com/package/pi-timeline", "HTTP 503", "未验证校时示例"]) assert.ok(preview.includes(fact), fact);
+  for (const fact of ["跨任务通用保留", "可供视频、文档等无关任务", "字幕对时", "音频降噪", "人工校对", "https://skills.sh/demo/docs/captions", "无命中", "https://www.npmjs.com/package/pi-timeline", "HTTP 503", "未验证校时示例"]) assert.ok(preview.includes(fact), fact);
   assert.ok(!preview.includes("not-pi"));
   assert.deepEqual(session.getActiveToolNames(), before, "discovered candidates never become active tools");
-  assert.deepEqual(JSON.parse(fs.readFileSync(env.PI_FUNCTION_STORE, "utf8")).active.custom.plan.skills, []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(env.PI_FUNCTION_STORE, "utf8")).active.custom.plan.skills, ["find-skill-skillhub"]);
   await session.prompt("ordinary after project");
   assert.match(ordinaryLookup, /ctx_search\(/, "ordinary model calls still see the folded history, not the temporary receipt");
   let disposition; await session.prompt("/skill:find-skills again", { source: "rpc", preflightResult: d => { disposition = d; } });
