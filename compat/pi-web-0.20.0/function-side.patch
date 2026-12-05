@@ -1,0 +1,112 @@
+diff --git a/docs/agents/side-sessions.md b/docs/agents/side-sessions.md
+index 4d4ccfb..5b1eb57 100644
+--- a/docs/agents/side-sessions.md
++++ b/docs/agents/side-sessions.md
+@@ -13,6 +13,7 @@ Why it is built this way: [ADR 0007](../adr/0007-side-sessions.md).
+ ## Tools and prompt
+
+ - `startRpcSession()` treats a side chat as a normal session, or as Chat only when the parent's pin is empty. `sideToolNames()` gives its tools: the pin, else the loadout recorded in the transcript's system messages, else `read` and `bash`, cut down to `SIDE_TOOLS`. **That result is pi's `tools` allow-list, not `SIDE_TOOLS` itself**: `tools` overrides what pi restores from the transcript and registers and activates every listed tool, so a wider list gave a Read-only parent `bash` and showed tools the parent never had in the Tools panel. It also keeps extension, MCP, Code mode and subagent tools out of the registry. `resolveShellTools()` applies the PowerShell switch to it.
++- The only extension-tool exception is Pi-function's `suggest_scenario` / `assemble_scenario` pair. Both must be present in the inherited loadout before the side boundary, even when reopening an older side chat that removed them. This does not add other project tools or change the parent's coding-tool pin. Chat only remains tool-free.
+ - pi-web's built-in extensions are not created, so no MCP server connects. Other extensions, skills and context files load as usual, so the extension's prompt additions and provider models stay.
+ - `navigateTree()` and `set_tools` cannot bring a tool back: the allow-list holds for the session's life, and `setRpcSessionTools()` refuses by metadata. Metadata that does not parse is refused by `startRpcSession()`.
+ - The prompt is the parent's. pi turns the tool change into one `role: "system"` message in the transcript before the first side message; Anthropic's request places it after that message (a system message must follow a user turn), OpenAI's before.
+diff --git a/lib/rpc-manager.ts b/lib/rpc-manager.ts
+index 45972c8..22d2d94 100644
+--- a/lib/rpc-manager.ts
++++ b/lib/rpc-manager.ts
+@@ -3503,9 +3503,7 @@ export async function startRpcSession(
+   if (isSideChat && !readSideRelation(sessionEntries)) throw new Error("Invalid side chat metadata");
+   const sideChatTools = isSideChat && !chatOnly;
+   const selectedToolNames = sideChatTools
+-    ? sideToolNames(pinnedToolNames, sessionManager.getBranch().flatMap((entry) => (
+-        entry.type === "message" && entry.message.role === "system" ? [entry.message] : []
+-      )))
++    ? sideToolNames(pinnedToolNames, sessionManager.getBranch() as unknown as SessionEntry[])
+     : pinnedToolNames;
+   const finishStartingSession = trackStartingSession(sessionCwd);
+   const starting = (async () => {
+diff --git a/lib/side-session.test.mjs b/lib/side-session.test.mjs
+index b817f13..41cecd4 100644
+--- a/lib/side-session.test.mjs
++++ b/lib/side-session.test.mjs
+@@ -212,7 +212,7 @@ test("a shell-only branch is copied, as the sidebar's Fork copies it", () => {
+
+ test("a side chat keeps only what its parent had, cut down to the read-mostly tools", () => {
+   const tool = (name) => ({ name, description: name, parameters: {} });
+-  const recorded = [{ role: "system", content: "", toolsAdded: ["read", "bash", "edit", "write", "ext_tool", "mcp__x__y"].map(tool), timestamp: 1 }];
++  const recorded = [{ type: "message", message: { role: "system", content: "", toolsAdded: ["read", "bash", "edit", "write", "ext_tool", "mcp__x__y"].map(tool), timestamp: 1 } }];
+   assert.deepEqual(sideToolNames(undefined, recorded), ["read", "bash"]);
+   // A pin wins over the recorded loadout: a Read-only parent stays without a shell.
+   assert.deepEqual(sideToolNames(["read", "grep", "find", "ls"], recorded), ["read", "grep", "find", "ls"]);
+@@ -223,6 +223,21 @@ test("a side chat keeps only what its parent had, cut down to the read-mostly to
+   assert.deepEqual(sideToolNames(["edit", "write"], recorded), []);
+ });
+
++test("a side chat can inherit both Pi-function controls without acquiring other project tools", () => {
++  const controls = ["suggest_scenario", "assemble_scenario"];
++  const tool = name => ({ name, description: name, parameters: {} });
++  const system = message => ({ type: "message", message: { role: "system", content: "", timestamp: 1, ...message } });
++  const boundary = { type: "custom_message", customType: SIDE_BOUNDARY_MESSAGE_TYPE };
++  const parent = system({ toolsAdded: ["read", "bash", "write", "mcp__x__y", ...controls].map(tool) });
++  const oldSide = [parent, boundary, system({ toolsRemoved: ["write", "mcp__x__y", ...controls] })];
++  assert.deepEqual(sideToolNames(undefined, oldSide), ["read", "bash", ...controls]);
++  assert.deepEqual(sideToolNames(["read"], oldSide), ["read", ...controls]);
++  assert.deepEqual(sideToolNames([], oldSide), []);
++  assert.deepEqual(sideToolNames(undefined, [parent]), ["read", "bash"], "a missing boundary does not confer extension access");
++  const parentWithoutPair = system({ toolsAdded: ["read", "suggest_scenario"].map(tool) });
++  assert.deepEqual(sideToolNames(undefined, [parentWithoutPair, boundary]), ["read"]);
++});
++
+ test("a side chat's name comes from its message's first line", () => {
+   assert.equal(sideChatNameFrom("  why did it fail?\nsee the log"), "why did it fail?");
+   assert.equal(sideChatNameFrom("x".repeat(50)), `${"x".repeat(40)}…`);
+diff --git a/lib/side-session.ts b/lib/side-session.ts
+index c764a07..343f693 100644
+--- a/lib/side-session.ts
++++ b/lib/side-session.ts
+@@ -2,8 +2,8 @@
+  * Side chats (ADR 0007): a focused detour beside the main chat. A side chat is
+  * a normal session forked from a parent's active tip (`createSideSession()` in
+  * `lib/session-fork.ts`) with three differences, all decided here: a
+- * `pi-web:side` entry hides it in its parent's family, it keeps only the
+- * parent's read-mostly built-in tools, and a hidden message marks where the
++ * `pi-web:side` entry hides it in its parent's family, it keeps the parent's
++ * read-mostly tools and eligible Pi-function controls, and a hidden message marks where the
+  * inherited history ends. The prompt is not touched, so providers with native
+  * mid-conversation updates keep the cached prefix.
+  */
+@@ -85,17 +85,22 @@ export function sideOwnEntries<T extends { timestamp?: string }>(entries: readon
+ }
+
+ /**
+- * A side chat's tools, which `startRpcSession()` passes as pi's allow-list, so
+- * nothing else registers, every extension, MCP, Code mode and subagent tool
+- * included: the ones its transcript gives it, a pin first, then the loadout pi
+- * recorded, cut down to `SIDE_TOOLS`. Never more than the parent had, so a
+- * Read-only parent stays without a shell. Reopening reads the same answer back
+- * from the side chat's own transcript.
++ * A side chat's allow-list keeps the existing pin and read-mostly tool policy.
++ * The only extension-tool exception is the Pi-function control pair if both
++ * were available in the inherited parent snapshot. Side-chat tool updates may
++ * have removed them in older sessions; look before the boundary for the pair.
+  */
+-export function sideToolNames(
+-  pinned: readonly string[] | undefined,
+-  systemMessages: Parameters<typeof getCurrentTools>[0],
+-): string[] {
+-  const recorded = systemMessages.length > 0 ? getCurrentTools(systemMessages).map((tool) => tool.name) : undefined;
+-  return (pinned ?? recorded ?? SIDE_FALLBACK_TOOLS).filter((name) => SIDE_TOOLS.includes(name));
++const FUNCTION_CONTROLS = ["suggest_scenario", "assemble_scenario"] as const;
++
++function recordedTools(entries: readonly SessionEntry[]): string[] | undefined {
++  const messages = entries.flatMap(entry => entry.type === "message" && entry.message.role === "system" ? [entry.message] : []);
++  return messages.length ? getCurrentTools(messages).map(tool => tool.name) : undefined;
++}
++
++export function sideToolNames(pinned: readonly string[] | undefined, branch: readonly SessionEntry[]): string[] {
++  const coding = (pinned ?? recordedTools(branch) ?? SIDE_FALLBACK_TOOLS).filter(name => SIDE_TOOLS.includes(name));
++  if (pinned?.length === 0) return coding;
++  const boundary = branch.findIndex(entry => entry.type === "custom_message" && entry.customType === SIDE_BOUNDARY_MESSAGE_TYPE);
++  const inherited = boundary >= 0 ? recordedTools(branch.slice(0, boundary)) : undefined;
++  return inherited && FUNCTION_CONTROLS.every(name => inherited.includes(name)) ? [...coding, ...FUNCTION_CONTROLS] : coding;
+ }

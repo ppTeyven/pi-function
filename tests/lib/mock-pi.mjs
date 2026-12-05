@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 export let AGENT_DIR;
 // 仓库内测试直接加载本仓库的扩展（不依赖 ~/.pi/agent 里的安装副本）
@@ -82,7 +83,8 @@ export function makePi({ tools = [], commands = [], active = null, settings = {}
     commands: new Map(),
     tools,
     commandList: commands,
-    async submit(text, ctx, { images, source = "interactive" } = {}) {
+    async submit(text, ctx, { images, source = "interactive", deferUserTurn = false } = {}) {
+      const userCount = state.userMessages.length;
       // Pi dispatches registered commands before input and does not pass images to them.
       const command = /^\/([^ ]+)(?: (.*))?$/s.exec(text);
       const registered = state.commands.get(command?.[1]);
@@ -92,22 +94,47 @@ export function makePi({ tools = [], commands = [], active = null, settings = {}
       }
       for (const handler of state.handlers.input || []) {
         const result = await handler({ type: "input", text, images, source }, ctx);
-        if (result?.action === "handled") return;
+        if (result?.action === "handled") {
+          if (!deferUserTurn && state.userMessages.length > userCount) await state.startUserTurn(state.userMessages.at(-1), ctx);
+          return;
+        }
       }
       throw new Error(`Unhandled input: ${text}`);
+    },
+    async startUserTurn(sent, ctx, prompt = sent.text) {
+      // Recreate the SDK boundary, including the async context of sendUserMessage.
+      const event = { messageType: "user", prompt, systemPrompt: "base" };
+      const messages = [];
+      let aborted = false;
+      const runContext = { ...ctx, abort() { aborted = true; ctx.abort?.(); } };
+      await sent.enter(async () => {
+        for (const handler of state.handlers.before_agent_start || []) {
+          const result = await handler(event, runContext);
+          if (result?.message) messages.push(result.message);
+        }
+      });
+      if (aborted) return undefined;
+      state.messages.push({ role: "user", content: prompt }, ...nextTurnMessages.splice(0), ...messages);
+      state.modelTurns.push(...messages);
+      return messages.at(-1);
     },
     runFunction(args, ctx, opts) {
       return state.submit(args ? `/function ${args}` : "/function", ctx, opts);
     },
   };
+  const nextTurnMessages = [];
   const pi = {
     registerTool(t) { state.registeredTools.push(t); },
     registerCommand(name, cmd) { state.commands.set(name, cmd); },
     registerOption() {},
     on(event, fn) { (state.handlers[event] = state.handlers[event] || []).push(fn); },
     appendEntry(type, d) { state.entries.push({ type, d }); },
-    sendMessage(msg, opts) { state.messages.push(msg); if (opts?.triggerTurn) state.modelTurns.push(msg); },
-    sendUserMessage(text, opts) { state.userMessages = (state.userMessages || []).concat([{ text, opts }]); },
+    sendMessage(msg, opts) {
+      if (opts?.deliverAs === "nextTurn") { nextTurnMessages.push(msg); return; }
+      state.messages.push(msg);
+      if (opts?.triggerTurn) state.modelTurns.push(msg);
+    },
+    sendUserMessage(text, opts) { state.userMessages.push({ text, opts, enter: AsyncLocalStorage.snapshot() }); },
     getAllTools: () => state.tools,
     getActiveTools: () => state.active,
     setActiveTools(next) { state.setCalls.push([...next]); state.active = [...next]; },

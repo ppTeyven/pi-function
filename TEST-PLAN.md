@@ -32,6 +32,22 @@
 - **G3 92.83% 通过**，零推荐、必需项漏选、目录缺装、禁止项误选均为 0。`npm run verify:release -- --results <results-complete.json>` 退出 0。完整证据 `%TEMP%/pi-function-release-4.0.0-r3/results-complete.json` 的 SHA-256 为 `9d611b649cf92ba97d6904754c1bc888f9b73a108c4e87cb9e734a476e8bd064`。
 - 源码与解包的 `npm test` 均为 478/478，`npm run test:sdk` 均为 1/1；隔离 Pi Web/Edge 菜单和直接确认验收通过。发布使用已验证的原始 50 项 tarball（SHA-256 `7eb231ed93b2df0141915b10727446826dd444e7ffbdd97e5097309535702ccf`），不另打包、不包含冻结输入、评分结果或本地私有文件。
 
+### 4.0.1：侧聊兼容与首条用户消息
+
+- 用已发布的 Pi Web 0.20.0 构建复现：原侧聊模型和确认界面可用，但宿主工具白名单缺装配工具；首版补丁将原文保留在 `function-request` 扩展卡，仍不是用户消息。宿主补丁只继承分叉时已有的两个装配工具。
+- 用户澄清要普通用户气泡。新版使用 SDK 的 `sendUserMessage`，仅向这条用户消息的同一回合注入装配指令。离线浏览器对照验证：主聊首条 `/function` 是一条类型为 `user` 的持久记录，多行原文和结尾逐字一致，刷新后右侧仍有一个气泡、左栏显示实际输入；侧聊确认仍在右侧，取消不回填、不改组合。另验证原图拒收边界及宿主绑定/禁止执行项目任务的回归。
+- 上一候选有 4/33 条真实模型记录，随后 `api.openai.com` 直连 `ECONNRESET`，未发布。用户消息修正版改变了被测源码，不能复用这 4 条；正式发布仍需对新源码采满 33 条。
+
+### 未发布：Find Skills 前置与逐项覆盖
+
+- `npm test` 482/482、`npm run test:sdk` 1/1。两种 `/function` 项目入口都先外查、再提案；跳过外查、在同一模型答复里抢先提案、遗漏已查能力、把外部候选当已装项、把未保留资源算作已覆盖，均过不了确认。保留 6 个必要技能、6 个插件与对应工具时，可单独停用无关项。移除覆盖校验的临时副本未通过该回归。
+- 隔离 Pi Web 0.20.0 + Edge 使用测试模型、实际 SkillHub 直连：需求与 `resume` 分别检索连续分镜、Blender 动画实作、量尺与清单联动，3 组各 3 条，查完才显示确认框；第一轮同意、第二轮取消，未安装任何候选。源码候选和本机安装副本均回读验证，截图 `%TEMP%/pi-function-find-skills.HtZGsY/02-installed-confirmation.png`。这是流程验收，不是外部技能示例验收，也不替代正式发布的真实模型门禁。
+
+### 未发布：Context Mode 折叠 Find Skills 回执
+
+- 原版负例：用本机 Context Mode 2.2.2 和真实 Pi SDK，三组各三次查询得到 6,495 B；会话保存 `ctx_search` 索引，下一次模型调用也只收到索引，开不了确认。新版同一回归通过：模型拿到全部组、状态、候选描述和本机简表，普通对话仍使用折叠的历史。`npm test` 482/482，`npm run test:sdk` 1/1；真实折叠插件 1/1（`PI_FUNCTION_TEST_CONTEXT_MODE` 指向安装包 `pi/index.js`；Windows 另设 `PI_FUNCTION_TEST_ARTIFACTS` 为临时目录，Node 退出后可回收其中的 SQLite 证据）。
+- 隔离 Pi Web + Edge 读取已安装补丁，实际加载 Context Mode、SkillHub 官方接口真实直连。需求入口和 `resume` 各 3×3 条；会话文件中仍有两个折叠索引，但测试模型各收到完整的 6,034 B 回执并打开确认框，未调用 `ctx_search`。第一轮确认，第二轮取消，未安装或执行候选。截图与 JSON：`%TEMP%/pi-function-receipt-fix.NUv5pf/02-installed-receipt.*`。这是工具回执集成验证，未运行正式发布模型门禁。
+
 以下保留 v3.1.0 及此前的历史发布记录与验收口径。
 
 依据：`@clawhub_aiweline/qa`（分层验证 + 风险驱动 + 门禁/证据）与 `@org-b6kzcl68/testcase-generator`（等价类/边界值/判定表/场景法/状态转换 + 覆盖缺口审核）。

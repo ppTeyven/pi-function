@@ -22,18 +22,16 @@ function fixture(t, { model = { id: "fixture", input: ["text", "image"] }, enabl
   const ctx = (opts = {}) => ({ ...makeCtx(state, opts), model, cwd, sessionManager: { getSessionId: () => "same", getBranch: () => entries } });
   const run = (cmd, context = ctx()) => state.runFunction(cmd, context);
   const tool = (name, input, context = ctx(), signal) => state.registeredTools.find(t => t.name === name).execute("fixture", input, signal, undefined, context);
-  return { cwd, tools, commands, active, state, ctx, run, tool, entries };
+  return { cwd, tools, commands, active, pi, state, ctx, run, tool, entries };
 }
 
-const startTurn = (env, message, context) => env.state.handlers.before_agent_start[0]({ messageType: "custom", message, systemPrompt: "base" }, context);
+const replayOldTrigger = (env, message, context) => env.state.handlers.before_agent_start[0]({ messageType: "custom", message, systemPrompt: "base" }, context);
 async function openRequest(env, cmd, context = env.ctx()) {
   await env.run(cmd, context);
   const message = env.state.modelTurns.at(-1);
   assert.ok(message?.content, "必须交给模型，不可退回本地提案");
-  assert.ok(message.details?.token, "宿主保有自己的回合标记");
-  assert.ok(!message.content.includes(message.details.token), "模型文本不得带内部编号");
+  assert.equal(message.details?.userMessage, true);
   assert.doesNotMatch(message.content, /requestId|装配请求 ID/);
-  await startTurn(env, message, context);
   return message;
 }
 
@@ -75,17 +73,43 @@ test("resume 与需求读取同一份证据，并不预判进度、工作流或�
   assert.deepEqual(persisted(), before);
 });
 
+test("首条项目请求保留为原样的用户消息，不用卡片、改名或回填代替", async t => {
+  const env = fixture(t);
+  const titles = [];
+  env.pi.setSessionName = name => titles.push(name);
+  const ctx = env.ctx();
+  ctx.sessionManager.getBranch = () => [];
+  const draft = `  /pi-function “逐字保留\n  第二行不折叠\n${"甲".repeat(400)} 尾部”  `;
+  await env.state.submit(draft, ctx);
+  assert.deepEqual(env.state.messages[0], { role: "user", content: draft });
+  assert.equal(env.state.userMessages[0].opts.expandPromptTemplates, false);
+  assert.ok(!env.state.messages.some(m => m.customType === "function-request"));
+  assert.doesNotMatch(env.state.messages.find(m => m.customType === "function-project").content, /尾部/);
+  assert.equal((await env.tool("assemble_scenario", docsPlan(), ctx)).details.cancelled, true);
+  assert.equal(env.state.editorWrites, 0);
+
+  // A refusal is recorded locally, not passed to the model or reported as sent.
+  ctx.sessionManager.getSessionName = () => "手动标题";
+  await env.state.submit(draft, { ...ctx, model: null });
+  assert.deepEqual(titles, []);
+  assert.equal(env.state.messages.find(m => m.customType === "function-request").content, draft);
+  assert.equal(env.state.modelTurns.length, 1);
+  const system = { role: "system", content: "prompt" }, user = env.state.messages[0];
+  const refused = { role: "custom", customType: "function-request", content: draft };
+  assert.deepEqual(env.state.handlers.context_with_system[0]({ messages: [system, refused, user] }).messages, [system, user]);
+});
+
 const attachedImage = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIioAAAAASUVORK5CYII=" };
 
 test("/function 的 RPC 图文请求进入已绑定的模型回合，取消不改变组合", async (t) => {
   const env = fixture(t);
   const context = env.ctx();
   const draft = '/function “按截图整理操作说明”';
-  await env.state.submit(draft, context, { images: [attachedImage], source: "rpc" });
-  const message = env.state.modelTurns.at(-1);
-  assert.match(String(message?.content ?? ""), /需求：按截图整理操作说明/);
+  await env.state.submit(draft, context, { images: [attachedImage], source: "rpc", deferUserTurn: true });
   assert.ok(!JSON.stringify(env.state.messages).includes(attachedImage.data), "入队还不是接收附图");
-  const { message: card } = await startTurn(env, message, context);
+  const message = await env.state.startUserTurn(env.state.userMessages.at(-1), context);
+  assert.match(String(message?.content ?? ""), /需求：按截图整理操作说明/);
+  const card = env.state.messages.find(m => m.customType === "function-project");
   assert.ok(card.display && Array.isArray(card.content), "只有绑定回合的可见卡片携带图片");
   assert.match(card.content[0].text, /本轮需求：按截图整理操作说明/);
   assert.match(card.content[0].text, /本轮附有 1 张需求图片/);
@@ -94,8 +118,9 @@ test("/function 的 RPC 图文请求进入已绑定的模型回合，取消不�
   assert.match(factsIn(message, "项目证据：").documents[0].path, /HANDOFF\.md/);
   assert.ok(!message.content.includes(attachedImage.data), "不把图片复制进项目证据或能力简表");
   assert.equal((await env.tool("assemble_scenario", docsPlan(), context)).details.cancelled, true);
-  assert.equal(env.state.editorText, draft);
-  assert.match(env.state.notices.at(-1).text, /重新附图/);
+  assert.equal(env.state.editorWrites, 0);
+  assert.deepEqual(env.state.messages.filter(m => m.role === "user"), [{ role: "user", content: draft }]);
+  assert.match(env.state.notices.at(-1).text, /原文仍在聊天记录.*重新附图/);
   assert.deepEqual(env.state.active, env.active);
   assert.deepEqual(env.state.entries, []);
 });
@@ -105,13 +130,13 @@ test("/function 附图但无文字仍进入需求分析，不打开菜单", asyn
   await env.state.submit("/function", env.ctx(), { images: [attachedImage] });
   const message = env.state.modelTurns.at(-1);
   assert.match(String(message?.content ?? ""), /需求在随附图片中/);
-  const { message: card } = await startTurn(env, message, env.ctx());
+  const card = env.state.messages.find(m => m.customType === "function-project");
   assert.match(card.content[0].text, /本轮需求：见附图（1 张）/);
   assert.deepEqual(card.content.filter(part => part.type === "image"), [attachedImage]);
   assert.equal(env.state.selectCalls.length, 0);
 });
 
-test("拒收附图：卡片/历史/回合均不包含图片字节；可交互时恢复草稿", async (t) => {
+test("拒收附图：保留本地文字，卡片/历史/回合均不含被拒的图片字节", async (t) => {
   for (const [config, ctxOptions, overrides, reason] of [
     [{ model: { id: "text-only", input: ["text"] } }, {}, {}, /不支持图片输入/],
     [{ settings: { images: { blockImages: true } } }, {}, {}, /禁止向模型发送图片/],
@@ -125,7 +150,8 @@ test("拒收附图：卡片/历史/回合均不包含图片字节；可交互时
     assert.match(env.state.notices.at(-1).text, reason);
     assert.match(env.state.messages.at(-1).content, /1 张图片未接收/);
     assert.ok(!JSON.stringify([env.state.messages, env.state.entries, env.state.notices]).includes(attachedImage.data));
-    if (ctxOptions.hasUI !== false) assert.equal(env.state.editorText, draft);
+    assert.equal(env.state.messages.find(m => m.customType === "function-request").content, draft);
+    assert.equal(env.state.editorWrites, 0);
     assert.equal(env.state.modelTurns.length, 0);
     assert.equal(env.state.setCalls.length, 0);
   }
@@ -133,13 +159,13 @@ test("拒收附图：卡片/历史/回合均不包含图片字节；可交互时
 
 test("附图在触发消息重放、错会话或模型在入队后切换时不进入历史", async t => {
   const env = fixture(t), ctx = env.ctx();
-  await env.state.submit("/function 按图改版", ctx, { images: [attachedImage] });
-  const trigger = env.state.modelTurns.at(-1);
-  assert.equal(await startTurn(env, { ...trigger, details: { token: "old" } }, ctx), undefined);
-  assert.equal(await startTurn(env, trigger, { ...ctx, sessionManager: { getSessionId: () => "other" } }), undefined);
+  await env.state.submit("/function 按图改版", ctx, { images: [attachedImage], deferUserTurn: true });
+  const sent = env.state.userMessages.at(-1);
+  assert.equal(await env.state.startUserTurn(sent, ctx, "changed by another extension"), undefined);
+  assert.equal(await env.state.startUserTurn(sent, { ...ctx, sessionManager: { getSessionId: () => "other" } }), undefined);
   let aborted = false;
-  assert.equal(await startTurn(env, trigger, { ...ctx, model: { input: ["text"] }, abort() { aborted = true; } }), undefined);
-  assert.ok(aborted); assert.equal(await startTurn(env, trigger, ctx), undefined);
+  assert.equal(await env.state.startUserTurn(sent, { ...ctx, model: { input: ["text"] }, abort() { aborted = true; } }), undefined);
+  assert.ok(aborted); assert.equal(await env.state.startUserTurn(sent, ctx), undefined);
   assert.ok(!JSON.stringify(env.state.messages).includes(attachedImage.data));
 });
 
@@ -184,7 +210,7 @@ test("两种入口按完整模型提案确认启停，取消时不保存也不�
         assert.deepEqual(persisted(), before);
         assert.equal(env.state.setCalls.length, 0);
         assert.equal(env.state.entries.length, 0);
-        if (cmd !== "resume") assert.equal(env.state.editorText, cmd);
+        assert.equal(env.state.editorWrites, 0);
         continue;
       }
       assert.ok(!res.isError, res.content[0].text);
@@ -245,14 +271,14 @@ test("宿主必须启动真实回合：错标记、跨会话、跨工作区和�
   const current = env.ctx();
   const foreign = { ...current, sessionManager: { getSessionId: () => "different" } };
   const otherCwd = { ...current, cwd: path.join(env.cwd, "other") };
-  await env.run("resume", current);
-  const message = env.state.modelTurns.at(-1);
-  assert.ok(message);
+  await env.state.submit("/function resume", current, { deferUserTurn: true });
+  const sent = env.state.userMessages.at(-1);
+  assert.ok(sent);
   assert.equal((await env.tool("suggest_scenario", {}, current)).isError, true, "入队不等于启动模型回合");
-  await startTurn(env, { ...message, details: { token: "wrong" } }, current);
+  await replayOldTrigger(env, { customType: "function-project-analysis", details: { token: "wrong" } }, current);
   assert.equal((await env.tool("suggest_scenario", {}, current)).isError, true);
-  assert.equal((await env.tool("assemble_scenario", modelPlan(), current)).isError, true, "错标记也不能降级为独立装配");
-  await startTurn(env, message, current);
+  assert.equal((await env.tool("assemble_scenario", modelPlan(), current)).isError, true, "旧标记不能降级为独立装配");
+  await env.state.startUserTurn(sent, current);
   for (const wrong of [foreign, otherCwd]) {
     assert.equal((await env.tool("suggest_scenario", {}, wrong)).isError, true);
     assert.equal((await env.tool("assemble_scenario", docsPlan(), wrong)).isError, true);
@@ -276,7 +302,7 @@ test("目录变化拒绝旧计划；回合结束或触发消息重放均不能�
   assert.doesNotMatch((await env.tool("suggest_scenario", {}, current)).content[0].text, /HANDOFF\.md/, "普通调用不再看到过期项目证据");
   assert.equal((await env.tool("assemble_scenario", docsPlan(), current)).isError, true);
   assert.equal((await env.tool("assemble_scenario", { ...docsPlan(), standalone: true }, current)).isError, true);
-  await startTurn(env, message, current);
+  await replayOldTrigger(env, message, current);
   assert.equal((await env.tool("suggest_scenario", {}, current)).isError, true);
   assert.equal((await env.tool("assemble_scenario", modelPlan(), current)).isError, true);
   assert.equal(env.state.handlers.tool_call[0]({ toolName: "bash" }, current).block, true);
